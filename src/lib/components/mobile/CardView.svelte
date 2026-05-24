@@ -98,6 +98,8 @@
 	let showJumpMenu = $state(false);
 	let arrivedViaSlide = $state(false);
 	let scrollLocked = false;
+	let isScrolling = $state(false);
+	let scrollIdleTimer: ReturnType<typeof setTimeout> | null = null;
 
 	const POSITIONS_KEY = 'difflog-card-positions';
 
@@ -284,8 +286,18 @@
 			}
 		}
 
-		cardsContainerEl.addEventListener('scroll', updateVisibleCard, { passive: true });
-		return () => cardsContainerEl?.removeEventListener('scroll', updateVisibleCard);
+		function onScroll() {
+			isScrolling = true;
+			if (scrollIdleTimer) clearTimeout(scrollIdleTimer);
+			scrollIdleTimer = setTimeout(() => { isScrolling = false; }, 180);
+			updateVisibleCard();
+		}
+
+		cardsContainerEl.addEventListener('scroll', onScroll, { passive: true });
+		return () => {
+			cardsContainerEl?.removeEventListener('scroll', onScroll);
+			if (scrollIdleTimer) clearTimeout(scrollIdleTimer);
+		};
 	});
 
 	// Shrink font on cards whose content overflows the viewport
@@ -422,6 +434,19 @@
 		const next = new Set(tldrExpanded); next.delete(card.pIndex); tldrExpanded = next;
 	}
 
+	// Current card (1-indexed visibleCard → flatCards entry)
+	const currentCard = $derived(
+		visibleCard >= 1 && visibleCard <= flatCards.length ? flatCards[visibleCard - 1] : null
+	);
+	const currentCardHasLink = $derived(currentCard ? cardHasLink(currentCard) : false);
+	const currentTldrEntry = $derived(
+		currentCard && currentCardHasLink ? getTldr(diff.id, currentCard.pIndex) : null
+	);
+	const currentIsLoading = $derived(currentCard ? tldrLoading.has(currentCard.pIndex) : false);
+	const currentIsExpanded = $derived(currentCard ? tldrExpanded.has(currentCard.pIndex) : false);
+	const currentTldrError = $derived(currentCard ? tldrErrors.get(currentCard.pIndex) : undefined);
+	const showTldrOverlay = $derived(!!currentCard && currentCardHasLink && !isScrolling);
+
 	// Reset tldr UI state when diff changes (errors/expansion don't carry across diffs)
 	$effect(() => {
 		void diff?.id;
@@ -493,6 +518,58 @@
 	class:focus-slide-in-left={slideInDirection === 'left'}
 	class:focus-slide-in-right={slideInDirection === 'right'}
 >
+<!-- Static TLDR overlay — slides in from top when scroll is idle, out when scrolling -->
+{#if currentCard && currentCardHasLink}
+	{@const card = currentCard}
+	<div class="focus-tldr-overlay" class:focus-tldr-overlay-visible={showTldrOverlay}>
+		<button
+			class="focus-tldr-tab"
+			class:focus-tldr-tab-cached={!!currentTldrEntry}
+			class:focus-tldr-tab-loading={currentIsLoading}
+			class:focus-tldr-tab-active={currentIsExpanded}
+			aria-expanded={currentIsExpanded}
+			onclick={(e) => { e.stopPropagation(); handleTldrTap(card); }}
+			ontouchend={(e) => e.stopPropagation()}
+		>
+			<span class="focus-tldr-tab-label">&there4; {currentIsLoading ? 'loading' : 'tldr'}</span>
+			{#if !currentIsLoading && (currentTldrEntry || currentIsExpanded)}
+				<span class="focus-tldr-tab-chevron">{currentIsExpanded ? '\u25B2' : '\u25BC'}</span>
+			{/if}
+		</button>
+		{#if currentIsExpanded && currentTldrEntry && !currentIsLoading}
+			<button
+				class="focus-tldr-trash"
+				title="Delete summary"
+				aria-label="Delete summary"
+				onclick={(e) => { e.stopPropagation(); removeCardTldr(card); }}
+				ontouchend={(e) => e.stopPropagation()}
+			>&#x1F5D1;&#xFE0F;</button>
+		{/if}
+		{#if currentIsExpanded}
+			<!-- svelte-ignore a11y_no_static_element_interactions -->
+			<!-- svelte-ignore a11y_click_events_have_key_events -->
+			<div
+				class="focus-tldr-panel"
+				onclick={(e) => e.stopPropagation()}
+				ontouchend={(e) => e.stopPropagation()}
+			>
+				{#if currentIsLoading}
+					<p class="focus-tldr-loading">Summarizing article&hellip;</p>
+				{:else if currentTldrError}
+					<p class="focus-tldr-error">{currentTldrError}</p>
+					<button class="focus-tldr-retry" onclick={() => generateTldr(card)}>Retry</button>
+				{:else if currentTldrEntry}
+					<div class="focus-tldr-content">
+						{#each tldrSummaryBlocks(currentTldrEntry.summary) as block}
+							<p>{@html renderSummaryBlock(block)}</p>
+						{/each}
+					</div>
+				{/if}
+			</div>
+		{/if}
+	</div>
+{/if}
+
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
 	class="focus-cards"
@@ -527,59 +604,7 @@
 	</div>
 
 	{#each flatCards as card, i (card.globalIndex)}
-		{@const hasLink = cardHasLink(card)}
-		{@const tldrEntry = hasLink ? getTldr(diff.id, card.pIndex) : null}
-		{@const isLoading = tldrLoading.has(card.pIndex)}
-		{@const isExpanded = tldrExpanded.has(card.pIndex)}
-		{@const tldrError = tldrErrors.get(card.pIndex)}
 		<div class="focus-card focus-content-card" class:focus-card-starred={isStarred(diff.id, card.pIndex)} data-card-index={i + 1} tabindex="-1">
-			{#if hasLink}
-				<button
-					class="focus-tldr-tab"
-					class:focus-tldr-tab-cached={!!tldrEntry}
-					class:focus-tldr-tab-loading={isLoading}
-					class:focus-tldr-tab-active={isExpanded}
-					aria-expanded={isExpanded}
-					onclick={(e) => { e.stopPropagation(); handleTldrTap(card); }}
-					ontouchend={(e) => e.stopPropagation()}
-				>
-					<span class="focus-tldr-tab-label">&there4; {isLoading ? 'loading' : 'tldr'}</span>
-					{#if !isLoading && (tldrEntry || isExpanded)}
-						<span class="focus-tldr-tab-chevron">{isExpanded ? '\u25B2' : '\u25BC'}</span>
-					{/if}
-				</button>
-				{#if isExpanded && tldrEntry && !isLoading}
-					<button
-						class="focus-tldr-trash"
-						title="Delete summary"
-						aria-label="Delete summary"
-						onclick={(e) => { e.stopPropagation(); removeCardTldr(card); }}
-						ontouchend={(e) => e.stopPropagation()}
-					>&#x1F5D1;&#xFE0F;</button>
-				{/if}
-				{#if isExpanded}
-					<!-- svelte-ignore a11y_no_static_element_interactions -->
-					<!-- svelte-ignore a11y_click_events_have_key_events -->
-					<div
-						class="focus-tldr-panel"
-						onclick={(e) => e.stopPropagation()}
-						ontouchend={(e) => e.stopPropagation()}
-					>
-						{#if isLoading}
-							<p class="focus-tldr-loading">Summarizing article&hellip;</p>
-						{:else if tldrError}
-							<p class="focus-tldr-error">{tldrError}</p>
-							<button class="focus-tldr-retry" onclick={() => generateTldr(card)}>Retry</button>
-						{:else if tldrEntry}
-							<div class="focus-tldr-content">
-								{#each tldrSummaryBlocks(tldrEntry.summary) as block}
-									<p>{@html renderSummaryBlock(block)}</p>
-								{/each}
-							</div>
-						{/if}
-					</div>
-				{/if}
-			{/if}
 			<div class="focus-card-category-row">
 				<!-- svelte-ignore a11y_click_events_have_key_events -->
 				<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -682,6 +707,29 @@
 	}
 
 	/* ── TLDR pulldown tab & panel (mobile) ── */
+
+	/* Static overlay — sits above the scrolling cards, hidden during scroll */
+	.focus-tldr-overlay {
+		position: absolute;
+		top: 0;
+		left: 0;
+		right: 0;
+		bottom: 2.5rem; /* leave room for the mobile footer */
+		z-index: 20;
+		pointer-events: none;
+		transform: translateY(-120%);
+		opacity: 0;
+		transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s ease;
+	}
+
+	.focus-tldr-overlay-visible {
+		transform: translateY(0);
+		opacity: 1;
+	}
+
+	.focus-tldr-overlay > * {
+		pointer-events: auto;
+	}
 
 	.focus-tldr-tab {
 		position: absolute;
