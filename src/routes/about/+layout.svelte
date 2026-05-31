@@ -14,6 +14,8 @@
 	const currentPath = $derived(page.url.pathname);
 	const profile = $derived(getProfile());
 	const mobileLoggedIn = $derived(isMobile.value && !!profile);
+	// Shorten the opensource label on mobile so the nav/footer don't overflow
+	const osLabel = $derived(isMobile.value ? "oss" : "opensource");
 
 	function isActive(path: string): boolean {
 		return currentPath === path;
@@ -41,9 +43,9 @@
 	{#if labels.opensource}
 		<span class="about-nav-sep">&#9670;</span>
 		{#if isActive("/about/opensource")}
-			<span class="about-nav-link about-nav-link-active"><span class="heart-red">&hearts;</span> opensource</span>
+			<span class="about-nav-link about-nav-link-active"><span class="heart-red">&hearts;</span> {osLabel}</span>
 		{:else}
-			<a href="/about/opensource" class="about-nav-link"><span class="heart-red">&hearts;</span> opensource</a>
+			<a href="/about/opensource" class="about-nav-link"><span class="heart-red">&hearts;</span> {osLabel}</a>
 		{/if}
 	{/if}
 {/snippet}
@@ -80,7 +82,7 @@
 			<a href="/">&larr; back home</a>
 			<span class="about-footer-sep">&#9670;</span>
 		{/if}
-		<a href="/about/opensource"><span class="heart-red">&hearts;</span> opensource</a>
+		<a href="/about/opensource"><span class="heart-red">&hearts;</span> {osLabel}</a>
 	</footer>
 {/if}
 

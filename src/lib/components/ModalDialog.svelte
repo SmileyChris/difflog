@@ -97,7 +97,8 @@
 	}
 
 	dialog.sm {
-		max-width: 400px;
+		width: 400px;
+		max-width: calc(100% - 2rem);
 	}
 
 	dialog.lg {
