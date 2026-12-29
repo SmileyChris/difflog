@@ -129,6 +129,7 @@ export async function generateDiffContent(options: GenerateOptions): Promise<Gen
 		anthropic: profile.apiKeys?.anthropic,
 		serper: profile.apiKeys?.serper,
 		perplexity: profile.apiKeys?.perplexity,
+		openai: profile.apiKeys?.openai,
 		deepseek: profile.apiKeys?.deepseek,
 		gemini: profile.apiKeys?.gemini
 	};

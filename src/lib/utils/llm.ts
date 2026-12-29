@@ -7,6 +7,7 @@ import type { ApiKeys } from './sync';
 import type { DiffPrompt } from './prompt';
 import { getDefaultModel } from './providers';
 import { calculateLLMCost } from './pricing';
+import { callOpenAI, jsonFormat, openAIContent, openAIText, type OpenAIResponse } from './openai';
 import { ANTHROPIC_FALLBACK_BETA, parseStructuredOutput, type AnthropicResponse } from './anthropic';
 
 export interface JsonSchema {
@@ -46,7 +47,7 @@ function geminiText(data: GeminiResponse): string {
 /**
  * Get a JSON completion from the cheapest available LLM.
  * If preferredProvider is set and the key exists, use that provider directly.
- * Otherwise fall back: DeepSeek > Gemini > Anthropic Haiku
+ * Otherwise fall back: DeepSeek > Gemini > Anthropic Haiku > OpenAI
  */
 export async function completeJson<T>(
   keys: ApiKeys,
@@ -68,6 +69,9 @@ export async function completeJson<T>(
       case 'anthropic':
         if (keys.anthropic) return completeWithAnthropic<T>(keys.anthropic, prompt, schema, maxTokens, options.model);
         break;
+      case 'openai':
+        if (keys.openai) return completeWithOpenAI<T>(keys.openai, prompt, schema, maxTokens, options.model);
+        break;
     }
     // Preferred provider key not available — fall through to chain
   }
@@ -86,7 +90,12 @@ export async function completeJson<T>(
 
   // Fall back to Anthropic Haiku
   if (keys.anthropic) {
-    return completeWithAnthropic<T>(keys.anthropic, prompt, schema, maxTokens);
+    const result = await completeWithAnthropic<T>(keys.anthropic, prompt, schema, maxTokens);
+    if (result !== null) return result;
+  }
+
+  if (keys.openai) {
+    return completeWithOpenAI<T>(keys.openai, prompt, schema, maxTokens);
   }
 
   return null;
@@ -232,6 +241,44 @@ async function completeWithAnthropic<T>(
   }
 }
 
+/**
+ * OpenAI API with structured output
+ */
+async function completeWithOpenAI<T>(
+  apiKey: string,
+  prompt: string,
+  schema: JsonSchema,
+  maxTokens: number,
+  modelOverride?: string | null
+): Promise<T | null> {
+  try {
+    const res = await callOpenAI(apiKey, {
+      model: modelOverride || getDefaultModel('openai', 'curation'),
+      input: prompt,
+      max_output_tokens: maxTokens + COMPLETION_THINKING_TOKENS,
+      reasoning: { effort: 'low' },
+      text: jsonFormat('result', schema),
+    });
+
+    if (!res.ok) {
+      console.warn(`OpenAI API error: ${res.status}`);
+      return null;
+    }
+
+    const data = (await res.json()) as OpenAIResponse;
+    const text = openAIText(data);
+    if (data.status !== 'completed' || !text) {
+      console.warn(`OpenAI completion returned no result: ${data.incomplete_details?.reason ?? data.status}`);
+      return null;
+    }
+
+    return JSON.parse(text) as T;
+  } catch (e) {
+    console.warn('OpenAI completion error:', e);
+    return null;
+  }
+}
+
 // ============================================================================
 // Diff Synthesis
 // ============================================================================
@@ -324,6 +371,10 @@ export async function synthesizeDiff(
       if (!keys.gemini) throw new Error('Gemini API key not configured');
       return synthesizeWithGemini(keys.gemini, prompt, maxTokens, modelOverride);
 
+    case 'openai':
+      if (!keys.openai) throw new Error('OpenAI API key not configured');
+      return synthesizeWithOpenAI(keys.openai, prompt, maxTokens, modelOverride);
+
     case 'perplexity':
       if (!keys.perplexity) throw new Error('Perplexity API key not configured');
       return synthesizeWithPerplexity(keys.perplexity, prompt, maxTokens, modelOverride);
@@ -402,6 +453,54 @@ async function synthesizeWithAnthropic(
     content: input.content,
     cost,
   };
+}
+
+/**
+ * OpenAI synthesis with structured output
+ */
+async function synthesizeWithOpenAI(
+  apiKey: string,
+  prompt: DiffPrompt,
+  maxTokens: number,
+  modelOverride?: string | null
+): Promise<DiffResult> {
+  const model = modelOverride || getDefaultModel('openai', 'synthesis')!;
+  const res = await callOpenAI(apiKey, {
+    model,
+    instructions: prompt.system,
+    input: prompt.user,
+    max_output_tokens: maxTokens + SYNTHESIS_THINKING_TOKENS,
+    reasoning: { effort: 'medium' },
+    text: jsonFormat('diff', DIFF_SCHEMA),
+  });
+
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+    throw new Error(err.error?.message || `OpenAI API error: ${res.status}`);
+  }
+
+  const result = (await res.json()) as OpenAIResponse;
+
+  if (result.incomplete_details?.reason === 'max_output_tokens') {
+    throw new Error(TRUNCATED_MESSAGE);
+  }
+  if (openAIContent(result).some(part => part.type === 'refusal')) {
+    throw new Error('OpenAI declined to generate this diff. Try again, or switch synthesis model or provider.');
+  }
+  const text = openAIText(result);
+  if (result.status !== 'completed' || !text) {
+    throw new Error('No content returned from OpenAI API');
+  }
+
+  const { title, content } = JSON.parse(text) as { title: string; content: string };
+
+  // output_tokens includes reasoning
+  const usage = result.usage;
+  const cost = usage
+    ? calculateLLMCost(model, usage.input_tokens, usage.output_tokens)
+    : undefined;
+
+  return { title, content, cost };
 }
 
 /**

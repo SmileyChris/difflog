@@ -19,6 +19,7 @@
 		validateAnthropicKey,
 		validateSerperKey,
 		validatePerplexityKey,
+		validateOpenAIKey,
 		validateDeepSeekKey,
 		validateGeminiKey,
 	} from "$lib/utils/api";
@@ -399,6 +400,7 @@
 		anthropic: validateAnthropicKey,
 		serper: validateSerperKey,
 		perplexity: validatePerplexityKey,
+		openai: validateOpenAIKey,
 		deepseek: validateDeepSeekKey,
 		gemini: validateGeminiKey,
 	};
@@ -827,7 +829,7 @@
 									<span>Other providers</span>
 									{#if !showOtherProviders}
 										<span class="provider-toggle-hint"
-											>Serper, Perplexity, DeepSeek,
+											>Serper, Perplexity, OpenAI, DeepSeek,
 											Gemini</span
 										>
 									{/if}

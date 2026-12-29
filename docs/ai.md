@@ -13,6 +13,7 @@ diff·log uses a multi-step AI pipeline to generate personalized diffs. Each ste
 | **Anthropic** | ✓ | ✓ | ✓ | Haiku 5.5 (curation), Sonnet 5.6 (search + synthesis); Haiku 5.5 and Opus 5.6 selectable for synthesis |
 | **Serper** | ✓ | | | Google News API |
 | **Perplexity** | ✓ | | ✓ | Search API (search), Sonar via the Agent API (synthesis); GLM 5.3 selectable |
+| **OpenAI** | ✓ | ✓ | ✓ | GPT-6 Luna (search + curation), GPT-6.2 Sol (synthesis); GPT-6 Luna and GPT-6.3 Astra selectable for synthesis |
 | **DeepSeek** | | ✓ | ✓ | V4.1 Flash (default); V4 Pro selectable for synthesis |
 | **Gemini** | | ✓ | ✓ | 3.5 Flash Lite (default); Helium and 4 Carbon selectable for synthesis |
 
@@ -76,7 +77,7 @@ When users add custom languages, frameworks, tools, or topics not in the predefi
 
 Resolved mappings are cached in `profile.resolvedMappings` to avoid repeated API calls.
 
-**Provider fallback** for curation tasks: DeepSeek → Gemini → Anthropic Haiku (cheapest available is preferred).
+**Provider fallback** for curation tasks: DeepSeek → Gemini → Anthropic Haiku → OpenAI.
 
 ### 2. Feed Curation (curation provider)
 
@@ -95,12 +96,13 @@ This reduces noise while keeping important cross-cutting news (security alerts, 
 
 The search provider finds recent news relevant to the user's profile.
 
-**Provider priority:** Serper → Perplexity → Anthropic (cheapest first).
+**Provider priority:** Serper → Perplexity → OpenAI → Anthropic (cheapest first).
 
 | Provider | Method | Notes |
 |----------|--------|-------|
 | **Serper** | Google News API queries | Cheapest (~$0.001/request). Builds targeted queries from profile. Time window mapped to `qdr:d/w/m` based on intelligence window. |
 | **Perplexity** | Search API (`/search`) | Mid-tier ($5/1k requests). Returns ranked results directly, no LLM involved. |
+| **OpenAI** | GPT-6 Luna with `web_search` tool | $10/1k searches plus tokens (max 5 tool calls). |
 | **Anthropic** | Sonnet 5.6 with `web_search` tool | Most expensive. Uses Claude's web search tool (max 5 searches). |
 
 **Process** (`searchWeb()` in `src/lib/utils/search.ts`):
@@ -121,11 +123,12 @@ The main generation combines all sources into a single prompt for the selected s
 | **DeepSeek** | `deepseek-flash` | $0.30 input / $1.20 output at weekday peak, half that off-peak |
 | **Gemini** | `gemini-3.5-flash-lite` | $0.30 input / $2.50 output |
 | **Anthropic** | `claude-sonnet-5-6` | $2 input / $10 output |
+| **OpenAI** | `gpt-6.2-sol` | $2 input / $10 output |
 | **Perplexity** | `perplexity/sonar` | $0.25 input / $2.50 output, plus web search fees |
 
 Prices for every model live in `src/lib/utils/pricing.ts`.
 
-Anthropic calls use structured outputs (`output_config.format`), both for synthesis and for the generic JSON helper `completeJson` (curation, source resolution, TLDR). Sonnet and Opus requests also set `fallbacks: "default"`, so a request declined by a safety classifier is retried on another model. Current models think before answering and that counts toward the output cap, so `llm.ts` adds headroom on top of the depth limit. Other providers use plain text output with system instructions and a title extracted from the first `##` heading.
+Anthropic and OpenAI calls use structured outputs (`output_config.format` and `text.format`), both for synthesis and for the generic JSON helper `completeJson` (curation, source resolution, TLDR). Sonnet and Opus requests also set `fallbacks: "default"`, so a request declined by a safety classifier is retried on another model. Current models think before answering and that counts toward the output cap, so `llm.ts` adds headroom on top of the depth limit. Other providers use plain text output with system instructions and a title extracted from the first `##` heading.
 
 **Prompt structure** (`buildPrompt()` in `src/lib/utils/prompt.ts`) — split between system and user messages:
 
@@ -147,7 +150,7 @@ User message:
 
 ### 5. TLDR Summaries (synthesis provider preferred, on-demand)
 
-When a user clicks the TLDR button on a paragraph, the app fetches the linked article and generates a context-aware summary. `summarizeArticle` passes the paragraph's recorded `provider` (the synthesis provider that wrote it) to `completeJson` as the preferred provider; the fallback chain (DeepSeek → Gemini → Anthropic Haiku) is the same as curation if that provider isn't configured.
+When a user clicks the TLDR button on a paragraph, the app fetches the linked article and generates a context-aware summary. `summarizeArticle` passes the paragraph's recorded `provider` (the synthesis provider that wrote it) to `completeJson` as the preferred provider; the fallback chain (DeepSeek → Gemini → Anthropic Haiku → OpenAI) is the same as curation if that provider isn't configured.
 
 **Article fetching** (`fetchArticleText()` in `src/lib/utils/tldr.ts`):
 

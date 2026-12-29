@@ -244,6 +244,7 @@ This runs the full AI pipeline (fetch feeds, curate, search, synthesize) using y
 **Where to get API keys:**
 - [Anthropic](https://console.anthropic.com/) (recommended)
 - [Serper](https://serper.dev/) (optional, for web search)
+- [OpenAI](https://platform.openai.com/api-keys)
 - [DeepSeek](https://platform.deepseek.com/)
 - [Google AI](https://ai.google.dev/)
 - [Perplexity](https://www.perplexity.ai/)

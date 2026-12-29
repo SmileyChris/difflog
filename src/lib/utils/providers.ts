@@ -73,6 +73,28 @@ export const PROVIDERS: Record<string, ProviderConfig> = {
     keyPrefix: 'pplx-',
     docsUrl: 'https://www.perplexity.ai/settings/api',
   },
+  openai: {
+    id: 'openai',
+    name: 'OpenAI',
+    label: 'OpenAI (GPT)',
+    capabilities: ['search', 'curation', 'synthesis'],
+    models: {
+      search: [
+        { id: 'gpt-6-luna', label: 'GPT-6 Luna', isDefault: true },
+      ],
+      curation: [
+        { id: 'gpt-6-luna', label: 'GPT-6 Luna', isDefault: true },
+      ],
+      synthesis: [
+        { id: 'gpt-6-luna', label: 'GPT-6 Luna', isDefault: false },
+        { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', isDefault: true },
+        { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra', isDefault: false },
+      ],
+    },
+    keyPlaceholder: 'sk-...',
+    keyPrefix: 'sk-',
+    docsUrl: 'https://platform.openai.com/api-keys',
+  },
   deepseek: {
     id: 'deepseek',
     name: 'DeepSeek',

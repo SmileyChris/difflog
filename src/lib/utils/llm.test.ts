@@ -2,7 +2,7 @@ import { afterEach, describe, expect, mock, test } from 'bun:test';
 import { completeJson, synthesizeDiff } from './llm';
 import { getModelPricing } from './pricing';
 import { PROVIDER_LIST, getDefaultModel, resolveModel } from './providers';
-import { searchWithPerplexity } from './search';
+import { searchWithOpenAI, searchWithPerplexity, searchWeb } from './search';
 
 const originalFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = originalFetch; });
@@ -125,5 +125,62 @@ describe('Perplexity', () => {
     expect(results).toEqual([{ title: 'A', url: 'https://a', snippet: 'one two' }]);
     expect(calls[0].body.query).toHaveLength(5);
     expect(calls[0].body.search_recency_filter).toBe('week');
+  });
+});
+
+describe('OpenAI', () => {
+  const message = (...content: object[]) => ({ type: 'message', content });
+  const text = (t: string, annotations: object[] = []) => ({ type: 'output_text', text: t, annotations });
+
+  test('synthesis sends a strict schema, opts out of storage and reports cost', async () => {
+    const calls = mockFetch({
+      status: 'completed',
+      output: [{ type: 'reasoning' }, message(text(diffJson))],
+      usage: { input_tokens: 1_000_000, output_tokens: 1_000_000 },
+    });
+    expect(await synthesizeDiff({ openai: 'k' }, 'openai', prompt)).toEqual({ title: 'T', content: 'C', cost: 12 });
+    const { url, body } = calls[0];
+    expect(url).toBe('https://api.openai.com/v1/responses');
+    expect(body).toMatchObject({ model: 'gpt-6.2-sol', instructions: 'sys', input: 'usr', store: false });
+    const { strict, schema } = body.text.format;
+    expect(strict).toBe(true);
+    expect(schema.additionalProperties).toBe(false);
+    expect(schema.required.sort()).toEqual(Object.keys(schema.properties).sort());
+  });
+
+  test('synthesis rejects refusals and truncation', async () => {
+    mockFetch({ status: 'completed', output: [message({ type: 'refusal', refusal: 'no' })] });
+    await expect(synthesizeDiff({ openai: 'k' }, 'openai', prompt)).rejects.toThrow('declined');
+    mockFetch({ status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [] });
+    await expect(synthesizeDiff({ openai: 'k' }, 'openai', prompt)).rejects.toThrow('truncated');
+  });
+
+  test('completion works as the only key and returns null when incomplete', async () => {
+    const calls = mockFetch({ status: 'completed', output: [message(text('{"a":1}'))] });
+    expect(await completeJson<any>({ openai: 'k' }, 'p', { type: 'object', properties: {} })).toEqual({ a: 1 });
+    expect(calls[0].body.model).toBe('gpt-6-luna');
+    mockFetch({ status: 'incomplete', output: [message(text('{"a":'))] });
+    expect(await completeJson({ openai: 'k' }, 'p', { type: 'object', properties: {} })).toBeNull();
+  });
+
+  test('search merges listed items with extra citations', async () => {
+    const calls = mockFetch({ status: 'completed', output: [
+      { type: 'web_search_call' },
+      message(text('ITEM: "A" | https://a | About A', [
+        { type: 'url_citation', url: 'https://a', title: 'A' },
+        { type: 'url_citation', url: 'https://b', title: 'B' },
+      ])),
+    ] });
+    expect(await searchWithOpenAI('k', { languages: ['Rust'] }, 7)).toEqual([
+      { title: 'A', url: 'https://a', snippet: 'About A' },
+      { title: 'B', url: 'https://b', snippet: '' },
+    ]);
+    expect(calls[0].body).toMatchObject({ tools: [{ type: 'web_search' }], max_tool_calls: 5 });
+  });
+
+  test('search honours the selected provider', async () => {
+    const calls = mockFetch({ status: 'completed', output: [] });
+    await searchWeb({ openai: 'k', serper: 's' }, { languages: ['Rust'] }, 7, 'openai');
+    expect(calls[0].url).toContain('api.openai.com');
   });
 });

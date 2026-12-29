@@ -13,6 +13,10 @@ const MODEL_PRICING: Record<string, { inputPer1M: number; outputPer1M: number }>
   'claude-haiku-5-5':     { inputPer1M: 0.10, outputPer1M: 0.50 },  // prompts up to 100K tokens
   'claude-sonnet-5-6':    { inputPer1M: 2,    outputPer1M: 10 },
   'claude-opus-5-6':      { inputPer1M: 4,    outputPer1M: 20 },
+  // OpenAI (prompts up to 272K tokens)
+  'gpt-6-luna':           { inputPer1M: 0.10, outputPer1M: 0.50 },
+  'gpt-6.2-sol':          { inputPer1M: 2,    outputPer1M: 10 },
+  'gpt-6.3-astra':        { inputPer1M: 8,    outputPer1M: 40 },
   // DeepSeek (weekday peak rates; off-peak is half)
   'deepseek-flash':       { inputPer1M: 0.30, outputPer1M: 1.20 },
   'deepseek-v4-pro':      { inputPer1M: 1.32, outputPer1M: 3.96 },
@@ -32,6 +36,7 @@ const MODEL_PRICING: Record<string, { inputPer1M: number; outputPer1M: number }>
 const SEARCH_PRICING: Record<string, { perRequest: number }> = {
   serper:     { perRequest: 0.001 },  // $1/1k (2500 free)
   perplexity: { perRequest: 0.005 },  // Search API, $5/1k
+  openai:     { perRequest: 0.01 },   // web_search tool, $10/1k
   anthropic:  { perRequest: 0.01 },   // Via Sonnet web_search tool
 };
 

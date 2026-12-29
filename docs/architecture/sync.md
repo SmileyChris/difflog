@@ -418,7 +418,7 @@ The profile reverts to local-only — all local data (diffs, stars, settings) is
 ## Security Considerations
 
 !!! note "End-to-End Encryption"
-    All content (diffs, stars, and all API keys - Anthropic, DeepSeek, Gemini, Perplexity, Serper) is [encrypted client-side](encryption.md) before upload. The server only stores encrypted blobs.
+    All content (diffs, stars, and all API keys - Anthropic, OpenAI, DeepSeek, Gemini, Perplexity, Serper) is [encrypted client-side](encryption.md) before upload. The server only stores encrypted blobs.
 
 !!! warning "Password Salt Exposure"
     The password salt is exposed via [`GET /api/share/{id}`](api.md#get-apishareid) to enable import. This is safe because:

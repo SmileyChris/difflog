@@ -90,7 +90,7 @@
 		if (isDemoProfile(p)) return 'Using sample demo data';
 		const selections = p?.providerSelections || {};
 		const nameMap: Record<string, string> = {
-			anthropic: 'Anthropic', perplexity: 'Perplexity',
+			anthropic: 'Anthropic', openai: 'OpenAI', perplexity: 'Perplexity',
 			deepseek: 'DeepSeek', gemini: 'Gemini', serper: 'Serper',
 		};
 		const providers = new Set<string>();

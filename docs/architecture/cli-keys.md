@@ -43,7 +43,7 @@ All keys are stored under a single service name with the provider as the account
 | Field | Value |
 |-------|-------|
 | **Service** | `difflog-cli` |
-| **Account** | Provider name: `anthropic`, `serper`, `perplexity`, `deepseek`, `gemini` |
+| **Account** | Provider name: `anthropic`, `serper`, `perplexity`, `openai`, `deepseek`, `gemini` |
 | **Secret** | Raw API key string |
 
 ### Platform Backends
@@ -174,5 +174,6 @@ For reference, these are the CLI's on-disk files — **none contain API keys**:
 | Anthropic (Claude) | `anthropic` | search, curation, synthesis | `sk-ant-` |
 | Serper | `serper` | search | — |
 | Perplexity | `perplexity` | search, curation, synthesis | `pplx-` |
+| OpenAI (GPT) | `openai` | search, curation, synthesis | `sk-` |
 | DeepSeek | `deepseek` | curation, synthesis | `sk-` |
 | Google Gemini | `gemini` | curation, synthesis | — |

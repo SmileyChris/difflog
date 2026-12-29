@@ -15,7 +15,7 @@ diff·log is a SvelteKit SPA with optional cloud sync capabilities.
 | **Build** | Vite via SvelteKit (Cloudflare adapter) |
 | **Backend** | SvelteKit API routes on Cloudflare Pages |
 | **Database** | Cloudflare D1 (SQLite) |
-| **AI** | Multi-provider (Anthropic, DeepSeek, Gemini, Perplexity, Serper — see [AI Pipeline](../ai.md)) |
+| **AI** | Multi-provider (Anthropic, OpenAI, DeepSeek, Gemini, Perplexity, Serper — see [AI Pipeline](../ai.md)) |
 
 ## Client Architecture
 

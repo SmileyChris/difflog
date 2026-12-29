@@ -1,6 +1,7 @@
 // Web search providers - Serper (Google) with fallback to Anthropic's tool
 
 import { getDefaultModel } from './providers';
+import { callOpenAI, openAIContent, openAIText, type OpenAIResponse } from './openai';
 import { ANTHROPIC_FALLBACK_BETA } from './anthropic';
 
 export interface WebSearchResult {
@@ -118,6 +119,44 @@ export function buildSearchQueries(profile: ProfileForSearch): string[] {
 }
 
 /**
+ * Prompt for providers whose search tool is driven by a model.
+ * Returns null when the profile has nothing to search for.
+ */
+function buildSearchPrompt(profile: ProfileForSearch, windowDays: number): string | null {
+  const technologies = [
+    ...(profile.languages || []),
+    ...(profile.frameworks || []),
+    ...(profile.tools || []),
+  ].join(', ');
+  const topics = (profile.topics || []).join(', ');
+
+  if (!technologies && !topics) return null;
+
+  return `Search for recent developer news from the past ${windowDays} days relevant to:
+- Technologies: ${technologies || 'general programming'}
+- Topics: ${topics || 'general tech'}
+
+Find releases, announcements, blog posts, and significant developments. Search for specific technologies and topics.
+
+List each finding as a single line in this exact format:
+ITEM: "Title" | URL | Brief description (1 sentence)
+
+Find 5-10 relevant items. Only include items with real URLs you found.`;
+}
+
+/** Parse the `ITEM:` lines requested by buildSearchPrompt. */
+function parseSearchItems(text: string): WebSearchResult[] {
+  const results: WebSearchResult[] = [];
+  for (const line of text.split('\n')) {
+    const match = line.match(/^ITEM:\s*"([^"]+)"\s*\|\s*(https?:\/\/[^\s|]+)\s*\|\s*(.+)$/i);
+    if (match) {
+      results.push({ title: match[1].trim(), url: match[2].trim(), snippet: match[3].trim() });
+    }
+  }
+  return results;
+}
+
+/**
  * Search using Anthropic's web_search tool (fallback)
  */
 export async function searchWithAnthropic(
@@ -125,17 +164,8 @@ export async function searchWithAnthropic(
   profile: ProfileForSearch,
   windowDays: number = 7
 ): Promise<WebSearchResult[]> {
-  const technologies = [
-    ...(profile.languages || []),
-    ...(profile.frameworks || []),
-    ...(profile.tools || []),
-  ].join(', ');
-
-  const topics = (profile.topics || []).join(', ');
-
-  if (!technologies && !topics) {
-    return [];
-  }
+  const prompt = buildSearchPrompt(profile, windowDays);
+  if (!prompt) return [];
 
   try {
     const res = await fetch('https://api.anthropic.com/v1/messages', {
@@ -159,16 +189,7 @@ export async function searchWithAnthropic(
         }],
         messages: [{
           role: 'user',
-          content: `Search for recent developer news from the past ${windowDays} days relevant to:
-- Technologies: ${technologies || 'general programming'}
-- Topics: ${topics || 'general tech'}
-
-Find releases, announcements, blog posts, and significant developments. Search for specific technologies and topics.
-
-List each finding as a single line in this exact format:
-ITEM: "Title" | URL | Brief description (1 sentence)
-
-Find 5-10 relevant items. Only include items with real URLs you found.`
+          content: prompt,
         }],
       }),
     });
@@ -183,17 +204,7 @@ Find 5-10 relevant items. Only include items with real URLs you found.`
 
     for (const block of result.content || []) {
       if (block.type === 'text' && block.text) {
-        const lines = block.text.split('\n');
-        for (const line of lines) {
-          const match = line.match(/^ITEM:\s*"([^"]+)"\s*\|\s*(https?:\/\/[^\s|]+)\s*\|\s*(.+)$/i);
-          if (match) {
-            results.push({
-              title: match[1].trim(),
-              url: match[2].trim(),
-              snippet: match[3].trim(),
-            });
-          }
-        }
+        results.push(...parseSearchItems(block.text));
       }
 
       // Extract from citations if available
@@ -220,7 +231,52 @@ Find 5-10 relevant items. Only include items with real URLs you found.`
   }
 }
 
+/**
+ * Search using OpenAI's web_search tool
+ */
+export async function searchWithOpenAI(
+  apiKey: string,
+  profile: ProfileForSearch,
+  windowDays: number = 7
+): Promise<WebSearchResult[]> {
+  const prompt = buildSearchPrompt(profile, windowDays);
+  if (!prompt) return [];
+
+  try {
+    const res = await callOpenAI(apiKey, {
+      model: getDefaultModel('openai', 'search'),
+      input: prompt,
+      max_output_tokens: 8192,
+      reasoning: { effort: 'low' },
+      tools: [{ type: 'web_search' }],
+      max_tool_calls: 5,
+    });
+
+    if (!res.ok) {
+      console.warn(`OpenAI web search failed: ${res.status}`);
+      return [];
+    }
+
+    const data = (await res.json()) as OpenAIResponse;
+    const results = parseSearchItems(openAIText(data));
+
+    // Add cited pages the model didn't list
+    for (const { type, url, title } of openAIContent(data).flatMap(part => part.annotations ?? [])) {
+      if (type === 'url_citation' && url && !results.some(r => r.url === url)) {
+        results.push({ title: title || 'Untitled', url, snippet: '' });
+      }
+    }
+
+    console.log(`OpenAI web search found ${results.length} items`);
+    return results;
+  } catch (e) {
+    console.warn('OpenAI web search error:', e);
+    return [];
+  }
+}
+
 interface ApiKeys {
+  openai?: string;
   anthropic?: string;
   serper?: string;
   perplexity?: string;
@@ -277,7 +333,7 @@ export async function searchWithPerplexity(
 /**
  * Unified search function.
  * If preferredProvider is set and the key exists, use that provider directly.
- * Otherwise fall back: Serper (cheapest) > Perplexity > Anthropic (most expensive)
+ * Otherwise fall back: Serper (cheapest) > Perplexity > OpenAI > Anthropic (most expensive)
  */
 export async function searchWeb(
   keys: ApiKeys,
@@ -297,6 +353,9 @@ export async function searchWeb(
       case 'perplexity':
         if (keys.perplexity) return searchWithPerplexity(keys.perplexity, profile, windowDays);
         break;
+      case 'openai':
+        if (keys.openai) return searchWithOpenAI(keys.openai, profile, windowDays);
+        break;
       case 'anthropic':
         if (keys.anthropic) return searchWithAnthropic(keys.anthropic, profile, windowDays);
         break;
@@ -315,6 +374,11 @@ export async function searchWeb(
   // Try Perplexity (mid-tier)
   if (keys.perplexity) {
     return searchWithPerplexity(keys.perplexity, profile, windowDays);
+  }
+
+  // Same search fee as Anthropic, but cheaper tokens
+  if (keys.openai) {
+    return searchWithOpenAI(keys.openai, profile, windowDays);
   }
 
   // Fall back to Anthropic's web search tool (most expensive)

@@ -52,6 +52,7 @@ export interface ApiKeys {
   anthropic?: string;
   serper?: string;
   perplexity?: string;
+  openai?: string;
   deepseek?: string;
   gemini?: string;
 }

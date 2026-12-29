@@ -95,6 +95,7 @@ Callers build the blob (keys + selections) and cast it to `Record<string, string
 - `anthropic` - Anthropic API key
 - `serper` - Serper API key (web search)
 - `perplexity` - Perplexity API key (web search + synthesis)
+- `openai` - OpenAI API key (web search + curation + synthesis)
 - `deepseek` - DeepSeek API key (curation + synthesis)
 - `gemini` - Google Gemini API key (curation + synthesis)
 

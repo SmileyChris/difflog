@@ -100,7 +100,7 @@ Create or re-upload a profile. Used for initial share. If the profile already ex
 Required fields: `name`, `password_hash`, `encrypted_api_key`, `salt`. Missing required fields return `400 { "error": "Missing required fields" }`.
 
 !!! note "`encrypted_api_key` Format"
-    The `encrypted_api_key` field contains **all API keys** (Anthropic, DeepSeek, Gemini, Perplexity, Serper) plus `providerSelections` and `modelSelections` encrypted as a JSON blob. The field name is singular for backward compatibility, but it stores the full bundle.
+    The `encrypted_api_key` field contains **all API keys** (Anthropic, OpenAI, DeepSeek, Gemini, Perplexity, Serper) plus `providerSelections` and `modelSelections` encrypted as a JSON blob. The field name is singular for backward compatibility, but it stores the full bundle.
 
 **Response** (201):
 ```json

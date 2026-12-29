@@ -13,7 +13,7 @@ diff·log is an open source app that uses AI to summarize dev news based on your
 - **Local-first** — All data stored in browser localStorage; [sync](architecture/sync.md) is optional
 - **End-to-end encrypted** — Sync data is [encrypted](architecture/encryption.md) client-side before upload
 - **Multi-profile** — Track different tech stacks separately
-- **BYOK** — Bring your own API keys for [AI generation](ai.md) (supports Anthropic, DeepSeek, Gemini, Perplexity, Serper)
+- **BYOK** — Bring your own API keys for [AI generation](ai.md) (supports Anthropic, OpenAI, DeepSeek, Gemini, Perplexity, Serper)
 
 ## Technology Stack
 

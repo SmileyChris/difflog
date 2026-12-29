@@ -110,6 +110,21 @@ export async function validateSerperKey(apiKey: string): Promise<boolean> {
 }
 
 /**
+ * Validate OpenAI API key
+ */
+export async function validateOpenAIKey(apiKey: string): Promise<boolean> {
+  try {
+    const response = await fetch('https://api.openai.com/v1/models', {
+      method: 'GET',
+      headers: { 'Authorization': `Bearer ${apiKey}` },
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Validate DeepSeek API key (OpenAI-compatible API)
  */
 export async function validateDeepSeekKey(apiKey: string): Promise<boolean> {
