@@ -1,6 +1,19 @@
 {
   "versions": [
     {
+      "version": "4.5",
+      "date": "2026-12-29",
+      "summary": "Install it as an app, and news from Lemmy",
+      "description": "Add diff·log to your home screen or desktop and it opens in its own window. Diffs now include popular links from Lemmy, and new versions of what you follow show up sooner.",
+      "changes": [
+        { "type": "feature", "text": "Install diff·log as an app on your phone or computer", "in": "4.5.0" },
+        { "type": "feature", "text": "Lemmy joins as a source: programming for everyone, plus Linux, self-hosting and open source where they fit your profile", "in": "4.5.0" },
+        { "type": "fix", "text": "New versions of Rust, Ruby and many others no longer show up days late or get missed", "in": "4.5.0" },
+        { "type": "fix", "text": "Betas and release candidates are no longer listed as new versions", "in": "4.5.0" },
+        { "type": "fix", "text": "Following C++ alongside something else no longer hides Lobsters stories about them", "in": "4.5.0" }
+      ]
+    },
+    {
       "version": "4.4",
       "date": "2026-12-29",
       "summary": "Better sources, OpenAI, and more reliable sync",
