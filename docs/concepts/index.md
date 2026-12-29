@@ -13,7 +13,7 @@ Terminology, conventions, and technology choices used throughout diff·log.
 | **Diff** | A generated intelligence report — what's changed since you last checked in |
 | **Profile** | A saved configuration (tech stack, interests, API keys) that personalizes your diffs |
 | **Star** | A reference to a bookmarked paragraph in a diff (not a copy) |
-| **TLDR** | An on-demand AI summary of a linked article, shown inline below the paragraph (see [AI Pipeline](../ai.md#5-tldr-summaries-curation-provider-on-demand)) |
+| **TLDR** | An on-demand AI summary of a linked article, shown inline below the paragraph (see [AI Pipeline](../ai.md#5-tldr-summaries-synthesis-provider-preferred-on-demand)) |
 | **Depth** | Reading preference — how detailed your diffs should be (see [AI Pipeline](../ai.md#depth-levels)) |
 | **Streak** | Count of consecutive diffs generated with an 8-day tolerance between each |
 | **Sync** | Optional cross-device sharing via encrypted cloud storage |
@@ -46,7 +46,7 @@ All client data is stored locally with these keys:
 | `difflog-active-profile` | Currently selected profile ID |
 | `difflog-histories` | Generated diffs per profile |
 | `difflog-bookmarks` | Starred paragraphs per profile |
-| `difflog-tldrs` | Cached TLDR summaries per profile (local-only) |
+| `difflog-tldrs` | TLDR summaries per profile (synced) |
 | `difflog-pending-sync` | Changes waiting to sync |
 
 ## Data Models
@@ -81,9 +81,9 @@ A saved configuration that personalizes your diffs.
   createdAt?: string;      // ISO timestamp
   resolvedMappings?: {     // AI-resolved sources for custom items
     [item: string]: {
-      subreddits: string[];
       lobstersTags: string[];
       devtoTags: string[];
+      githubRepo?: string;     // For its releases
     }
   };
   // Sync-related fields
@@ -101,7 +101,7 @@ Diffs store markdown only. HTML is rendered client-side on display.
 
 ```typescript
 {
-  id: string;              // Unique identifier (timestamp-based)
+  id: string;              // UUID (timestamp-based in older diffs)
   content: string;         // Markdown content
   generated_at: string;    // ISO timestamp
   title?: string;          // AI-generated title
@@ -137,7 +137,7 @@ If the parent diff is deleted, the star becomes orphaned and displays a "Diff de
 
 ### TLDR Entry
 
-Cached article summaries generated on-demand via the curation provider. Local-only — not synced.
+Cached article summaries generated on demand. Synced, encrypted like stars.
 
 ```typescript
 {

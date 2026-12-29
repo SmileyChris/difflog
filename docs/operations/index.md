@@ -31,6 +31,22 @@ bun run db:migrate
 
 For local development, migrations are applied automatically when running `bun run dev` (via `bun run dev:migrate && vite dev`).
 
+Deploys from `main` run migrations first, then upload the site.
+
+### Security Headers
+
+`src/hooks.server.ts` sets the headers for pages and the API, `_headers` for static files, and `svelte.config.js` has the content security policy. The browser refuses to call any site not listed there, so a new AI provider needs an entry in `connect-src`.
+
+### Rate Limiting
+
+The app locks a profile for a while after repeated wrong passwords, but doesn't limit requests per visitor. Add that in the Cloudflare dashboard (**Security → WAF → Rate limiting rules**), counting by IP address. How many rules you can have depends on the plan, so in order of importance:
+
+| Path | Suggested limit | Why |
+|------|-----------------|-----|
+| `/api/share-code/*`, `/api/cli/auth/*` | 60 a minute | Slows down guessing of short-lived codes. The CLI and the share dialog poll these. |
+| `/api/profile/*` | 60 a minute | Slows down password guessing across many profiles, and mass creation |
+| `/api/feeds`, `/api/fetch-article` | 20 a minute | Each request makes our server fetch other sites |
+
 ## CLI Releases
 
 Releases of the standalone `difflog` CLI are driven by `.github/workflows/cli.yml`.

@@ -12,7 +12,7 @@ Sync is **optional** - the app works fully offline. When enabled, sync provides:
 
 - Share profiles across devices using a password
 - Sync diffs and starred items automatically
-- Conflict resolution via "last write wins" with full content upload
+- Conflict resolution by item: a change made here is kept, everything else follows the server
 
 ## Key Concepts
 
@@ -84,7 +84,7 @@ sequenceDiagram
     C->>S: GET /api/share/{id}
     S-->>C: Profile metadata + password_salt
     C->>C: Hash password with server's salt
-    C->>S: GET /api/profile/{id}?password_hash=...
+    C->>S: GET /api/profile/{id} (Authorization header)
     S->>DB: Verify password hash
     S-->>C: Encrypted profile data
     C->>C: Decrypt all API keys
@@ -111,8 +111,13 @@ sequenceDiagram
         S-->>C: Server content
         C->>C: Download: merge server → local
         C->>S: POST /api/profile/{id}/sync
-        Note over C,S: Upload: ALL local content
-        S-->>C: Updated hashes
+        Note over C,S: Upload: changed items + base hashes
+        alt Another device synced in between
+            S-->>C: 409, nothing saved
+            Note over C: Download and try again
+        else
+            S-->>C: Updated hashes
+        end
     end
 ```
 
@@ -150,36 +155,9 @@ When the password is cached (in sessionStorage), sync triggers automatically:
 | **Tab refocus** | Sync if last sync was over 1 hour ago |
 | **Page load** | Sync if hashes differ from server |
 
-```typescript
-function scheduleAutoSync(): void {
-  if (_autoSyncTimeout) clearTimeout(_autoSyncTimeout);
-  _autoSyncTimeout = setTimeout(() => autoSync(), 2000);
-}
+Syncs run one at a time, across tabs too (using the Web Locks API), and each belongs to the profile it started with, even if you switch profiles while it runs. `syncProfile` in `src/lib/stores/sync.svelte.ts` downloads, then uploads if anything is pending.
 
-async function autoSync(): Promise<void> {
-  if (_syncing) return;
-  if (_autoSyncTimeout) clearTimeout(_autoSyncTimeout);
-  _syncing = true;
-  try {
-    await syncContent();             // download → upload
-  } catch (err) {
-    if (is401(err)) {
-      // Try refreshing passwordSalt once before giving up
-      const refreshed = await refreshPasswordSalt();
-      if (refreshed) {
-        return autoSync();
-      }
-      handleSyncError(err);
-    } else {
-      handleSyncError(err);
-    }
-  } finally {
-    _syncing = false;
-  }
-}
-```
-
-The real implementation lives in `src/lib/stores/sync.svelte.ts`; the snippet above mirrors its shape. `syncContent` itself downloads first, then uploads if pending changes exist.
+Changes made during a sync are kept: when it finishes, only what was uploaded is cleared from the pending list (`settlePending` in `sync-core.ts`).
 
 !!! important "Deletion Preservation"
     The download phase preserves `deletedDiffs` and `deletedStars` so they're available when upload runs. Without this, deletions would be lost between download and upload.
@@ -209,28 +187,11 @@ if (!hasPendingChanges()) {
 }
 ```
 
-### Selective Upload
+### What Gets Uploaded
 
-Before uploading, the client checks if the server state matches our last-synced state:
+Only the items in the pending list are encrypted and sent, along with the IDs of deleted ones.
 
-```typescript
-// Fetch current server status to compare hashes
-const status = await fetch(`/api/profile/${profileId}/status`);
-const serverDiffsMatch = status.diffs_hash === profile.diffsHash;
-const serverStarsMatch = status.stars_hash === profile.starsHash;
-useSelectiveUpload = serverDiffsMatch && serverStarsMatch;
-```
-
-**If hashes match** (server unchanged since our last sync):
-
-- Only upload items in `modifiedDiffs` and `modifiedStars`
-- Deletions are always sent (just IDs, not content)
-- Significantly reduces bandwidth when making small changes
-
-**If hashes don't match** (another device synced):
-
-- Fall back to full upload to ensure consistency
-- Server uses `INSERT OR REPLACE` so duplicates are idempotent
+The request also has a `base`: the hashes the server had when this device last downloaded. If another device has uploaded since, they no longer match and the server answers `409` without saving anything. The client then downloads, merges and uploads again. Without this, two devices syncing at the same moment could each record a hash that didn't include the other's changes.
 
 ### Deletions
 
@@ -263,14 +224,11 @@ API keys, `providerSelections`, and `modelSelections` are bundled into an `Encry
 
 TLDR summaries are first-class synced content. The status, content, and sync endpoints all accept and return `tldrs`, `tldrs_hash`, `tldrs_skipped`, and `deleted_tldr_ids` fields with the same shape as diffs and stars. TLDRs participate in selective upload/download via `tldrs_hash`, and the profile records a `tldrsHash` cache for skip decisions.
 
-### `modelSelections` Migration Flag
+### Which Settings Win
 
-Existing profiles that pre-date the per-step model picker get a one-time seed of empty `modelSelections`, which resolve to each provider's current default. The migration is recorded on the profile as `migrations.modelSelectionsSeeded: true`. On merge, the rule is:
+Keys, provider selections and model selections are taken from the server as a whole, unless this device has key changes it hasn't uploaded yet (`keysModified`). Then this device's settings are kept and uploaded. See `mergeContent` in `src/lib/utils/sync.ts`.
 
-- If **remote** ran the seed and **local** hasn't → adopt remote `modelSelections` wholesale. This prevents a freshly-installed client from clobbering deliberate picks with its own seeded defaults.
-- Otherwise → local-precedence merge over remote (the usual rule).
-
-See `src/lib/utils/sync.ts:610-626`.
+Profiles from before the per-step model picker get empty `modelSelections` once, meaning each provider's current default. `migrations.modelSelectionsSeeded` records that it was done.
 
 ## Download Logic
 
@@ -292,29 +250,16 @@ The server compares hashes and returns `diffs_skipped`, `stars_skipped`, `tldrs_
 
 ### Merge Logic
 
-When content is fetched, it's merged into local state. The actual merge (in `src/lib/utils/sync-core.ts`) also reconciles stale deletion tombstones — if the local pending list says "I deleted X" but the server still has X, the deletion is dropped from the pending list and replayed against the server on next upload:
+The merge is in `src/lib/utils/sync-core.ts`, shared by the web app and the CLI. For each item:
 
-```typescript
-// Add items from server that don't exist locally and aren't pending deletion
-for (const encryptedDiff of data.diffs) {
-  const diff = await decryptData(encryptedDiff.encrypted_data, password, salt);
-  const isPendingDelete = pendingDeletedDiffs.has(encryptedDiff.id);
-  const existingIdx = mergedHistory.findIndex(d => d.id === encryptedDiff.id);
-  if (existingIdx === -1 && !isPendingDelete) {
-    mergedHistory.push(diff);
-  }
-}
-
-// Stale-tombstone reconciliation: drop deletions for items still on server
-const remainingDeletions = pendingDeletions.filter(d => !serverIds.has(d.id));
-
-// Remove local items missing from server (deleted by another device)
-mergedHistory = mergedHistory.filter(d =>
-  serverDiffIds.has(d.id) || pendingModifiedDiffs.has(d.id)
-);
-```
-
-The merge returns `remainingDeletions` so the sync store can rewrite `pending.deletedDiffs/Stars/Tldrs` after each download, keeping tombstones only for items the server still needs to be told about.
+| Situation | Result |
+|-----------|--------|
+| On the server, not here | Added |
+| On the server, deleted here | Stays deleted; the upload that follows removes it from the server |
+| On both | The local copy stays. A diff's public flag follows the server, unless the diff was changed here. |
+| Here, not on the server, changed here | Kept and uploaded |
+| Here, not on the server, not changed | Removed: another device deleted it |
+| On the server but can't be decrypted | Skipped, and any local copy is kept |
 
 !!! note "Skipped Collections"
     When a collection is skipped (hash matched), the merge and filter logic is also skipped for that collection. This prevents an empty server response from being interpreted as "delete all local items."
@@ -340,16 +285,14 @@ if (data.profile && !hasLocalProfileChanges) {
 
 ### Deletion Propagation
 
-When Client A deletes an item:
+1. **Client A** removes the item and adds its ID to the pending deletions, then syncs. The download leaves the item out, and the upload tells the server to delete it.
+2. **Client B** syncs, sees the item is gone from the server, and removes its own copy.
 
-1. **Client A**: Item removed locally, ID added to `pendingDeletedDiffs`
-2. **Client A syncs**:
-    - Download skips re-adding (it's in pending deletions)
-    - Upload sends remaining items + deletion ID
-3. **Server**: Removes the item from database
-4. **Client B syncs**:
-    - Download sees item missing from server
-    - Removes it from local storage
+A device keeps 50 diffs, plus older ones that have stars. Diffs dropped to stay under the limit are deleted from the server in the same way.
+
+### Changing the Password
+
+Everything on the server is downloaded, re-encrypted with the new password and uploaded again, replacing the old rows in one transaction. It is based on what the server has, not only on this device's copy, so another device's diffs survive. The server refuses it with `409` if someone else syncs in the meantime.
 
 ## Hash Comparison
 

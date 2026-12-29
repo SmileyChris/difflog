@@ -309,7 +309,7 @@ For scripting or quick edits without the interactive wizard:
 
 ```bash
 difflog config name                              # Edit profile name
-difflog config depth standard                    # Set depth (quick/standard/detailed)
+difflog config depth standard                    # Set depth (quick/standard/deep)
 difflog config topics add languages rust go      # Add languages
 difflog config topics rm frameworks react        # Remove frameworks
 difflog config topics focus "cloud native"       # Set custom focus
@@ -327,7 +327,7 @@ difflog config ai set serper deepseek anthropic  # Set providers (search/curatio
 - **Frameworks** - Frameworks and libraries
 - **Tools** - Development tools and platforms
 - **Topics** - General technology topics
-- **Depth & Focus** - Generation depth (quick/standard/detailed) and custom focus
+- **Depth & Focus** - Generation depth (quick/standard/deep) and custom focus
 
 **Profile Creation:**
 If no profile exists, `difflog config` will prompt for a profile name and create a new local-only profile with `depth: 'standard'` and no provider selections — pick search/curation/synthesis assignments yourself in the AI section (or run `difflog config ai set ...`).

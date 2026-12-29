@@ -173,7 +173,7 @@ For reference, these are the CLI's on-disk files — **none contain API keys**:
 |----------|-------------|--------------|------------|
 | Anthropic (Claude) | `anthropic` | search, curation, synthesis | `sk-ant-` |
 | Serper | `serper` | search | — |
-| Perplexity | `perplexity` | search, curation, synthesis | `pplx-` |
+| Perplexity | `perplexity` | search, synthesis | `pplx-` |
 | OpenAI (GPT) | `openai` | search, curation, synthesis | `sk-` |
 | DeepSeek | `deepseek` | curation, synthesis | `sk-` |
 | Google Gemini | `gemini` | curation, synthesis | — |

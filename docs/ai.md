@@ -57,21 +57,16 @@ graph LR
 
 When users add custom languages, frameworks, tools, or topics not in the predefined mappings, the curation provider resolves them to feed sources.
 
-**Predefined mappings** exist in `src/lib/utils/feeds.ts`:
+Every built-in choice has its sources in `src/lib/utils/sources.ts`: Lobsters and Dev.to tags, where its releases are announced, and the packages to check for security advisories.
 
-- `LANGUAGE_SUBREDDITS` — e.g., `TypeScript → ['typescript']`
-- `FRAMEWORK_SUBREDDITS` — e.g., `React → ['reactjs']`
-- `TOOL_SUBREDDITS` — e.g., `Docker → ['docker']`
-- `TOPIC_SUBREDDITS` — e.g., `AI/ML & LLMs → ['MachineLearning', 'LocalLLaMA']`
-
-**Custom items** (anything not in these maps) are resolved via `resolveSourcesForItem()`:
+**Custom items** (anything not in that map) are resolved via `resolveSourcesForItem()` in `src/lib/utils/feeds.ts`:
 
 ```typescript
 // Returns structured sources via JSON
 {
-  subreddits: ['homelab', 'selfhosted'],
   lobstersTags: ['unix', 'devops'],
-  devtoTags: ['homelab', 'selfhosted']
+  devtoTags: ['homelab', 'selfhosted'],
+  githubRepo: 'home-assistant/core'  // optional, for releases
 }
 ```
 
@@ -101,7 +96,7 @@ The search provider finds recent news relevant to the user's profile.
 | Provider | Method | Notes |
 |----------|--------|-------|
 | **Serper** | Google News API queries | Cheapest (~$0.001/request). Builds targeted queries from profile. Time window mapped to `qdr:d/w/m` based on intelligence window. |
-| **Perplexity** | Search API (`/search`) | Mid-tier ($5/1k requests). Returns ranked results directly, no LLM involved. |
+| **Perplexity** | Search API (`/search`) | $1/1k requests with the `fast` search type. All queries go in one request. Returns ranked results directly, no LLM involved. |
 | **OpenAI** | GPT-6 Luna with `web_search` tool | $10/1k searches plus tokens (max 5 tool calls). |
 | **Anthropic** | Sonnet 5.6 with `web_search` tool | Most expensive. Uses Claude's web search tool (max 5 searches). |
 
@@ -112,7 +107,9 @@ The search provider finds recent news relevant to the user's profile.
 3. Extract results in structured format: title, URL, snippet
 4. Format as `WEB SEARCH RESULTS` section in prompt
 
-Web search runs in parallel with feed fetching for performance.
+Queries take turns between languages, frameworks, topics and tools, so a long list of one doesn't crowd out the rest. Results older than the intelligence window are dropped.
+
+Web search runs in parallel with feed fetching and curation.
 
 ### 4. Diff Synthesis (synthesis provider)
 
@@ -143,7 +140,7 @@ User message:
   WEB SEARCH RESULTS (if available)
   REAL-TIME FEED DATA (curated items with URLs)
   Sources note (no fabrication)
-  PREVIOUS DIFF (to avoid repetition)
+  PREVIOUS DIFF headlines (to avoid repetition)
 ```
 
 **Output** from the synthesis call: `{ title, content, cost }`. `generateDiff.ts` wraps that into the stored `Diff` record by attaching `id`, `generated_at`, `duration_seconds`, and `window_days`.
@@ -163,7 +160,7 @@ When a user clicks the TLDR button on a paragraph, the app fetches the linked ar
 
 The prompt includes the paragraph's existing one-liner so the LLM adds depth rather than repeating it. The summary targets 4-6 short paragraphs with concrete details — version numbers, metrics, technical implications.
 
-**Caching**: Summaries are stored in `localStorage` (`difflog-tldrs`) keyed by `profileId → diffId:pIndex`. Cached TLDRs show a persistent gold button. Not synced to the server — local-only, cheap to regenerate.
+**Caching**: Summaries are stored in `localStorage` (`difflog-tldrs`) keyed by `profileId → diffId:pIndex`. Cached TLDRs show a persistent gold button. They sync to your other devices, encrypted.
 
 **Cost**: Same as curation tasks (uses `completeJson` with 768 max tokens). Roughly $0.0001-0.002 per TLDR depending on provider.
 

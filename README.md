@@ -2,7 +2,7 @@
 
 [difflog.dev](https://difflog.dev) | [Developer Docs](https://smileychris.github.io/difflog/)
 
-**diff·log** is a multi-page web application that generates personalized "diffs" for the developer ecosystem. It scans for updates in languages, frameworks, and tools you care about, using the Anthropic Claude API to summarize what's changed since you last checked in.
+**diff·log** is a multi-page web application that generates personalized "diffs" for the developer ecosystem. It scans for updates in languages, frameworks, and tools you care about, using the AI provider of your choice to summarize what's changed since you last checked in.
 
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
 
@@ -10,14 +10,14 @@
 
 - **Personalized Intelligence**: Generates a custom textual "diff" of the dev world based on your profile (languages, tools, interests).
 - **Local-First**: All profile data and API keys are stored in your browser's local storage.
-- **Client-Side Generation**: Connects directly to Anthropic's API from your browser.
+- **Client-Side Generation**: Connects directly from your browser to the providers you pick (Anthropic, OpenAI, Gemini, DeepSeek, Perplexity), using your own keys.
 - **Sync (Optional)**: Optional Cloudflare D1 backend to sync profiles across devices.
-- **SPA Feel**: Built with Alpine.js and Alpine AJAX for smooth transitions between server-rendered HTML pages.
+- **CLI**: The same diffs in your terminal.
 
 ## Tech Stack
 
 - **Runtime**: [Bun](https://bun.sh)
-- **Frontend**: [Alpine.js](https://alpinejs.dev)
+- **Frontend**: [SvelteKit](https://svelte.dev) with Svelte 5
 - **Styling**: Vanilla CSS (Dark Theme)
 - **Backend (Sync)**: Cloudflare Pages + D1
 
@@ -35,13 +35,13 @@
     bun run dev
     ```
 
-    This starts the local server at `http://localhost:3000`.
+    This starts the local server at `http://localhost:8788`.
 
 3.  **Build for production**:
     ```bash
     bun run build
     ```
-    Outputs to `dist/`.
+    Outputs to `.svelte-kit/cloudflare`.
 
 ## License
 

@@ -26,7 +26,8 @@ nav = [
   { "Operations" = "operations/index.md" },
   { "Future" = [
     { "Roadmap" = "future/index.md" },
-    { "Team Profiles" = "future/teams.md" }
+    { "Team Profiles" = "future/teams.md" },
+    { "Password Protection" = "future/key-derivation.md" }
   ]},
 ]
 

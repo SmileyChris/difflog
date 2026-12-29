@@ -13,7 +13,7 @@ Individual diffs can be shared publicly via a URL, allowing anyone to view a spe
 | **URL Format** | `/d/{diffId}` (e.g., `/d/abc123`) |
 | **Requirement** | Profile must be synced |
 | **Storage** | Plaintext JSON (not encrypted) |
-| **Caching** | 24-hour CDN cache |
+| **Caching** | 1 minute in browsers, 5 minutes in the CDN |
 
 ## How It Works
 
@@ -119,7 +119,7 @@ Retrieve a public diff. Returns 404 for private diffs.
 
 **Cache Headers:**
 ```
-Cache-Control: public, max-age=86400
+Cache-Control: public, max-age=60, s-maxage=300
 Cache-Tag: diff-{id}
 ```
 

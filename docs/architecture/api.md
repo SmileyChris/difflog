@@ -14,13 +14,14 @@ These responses can be returned from any password-protected endpoint:
 |--------|------|---------|
 | `401` | `{ "error": "Invalid password" }` | Wrong or missing `password_hash` |
 | `429` | `{ "error": "Too many failed attempts", "retry_after_seconds": number }` | Rate-limit lockout (5 failed attempts → 10 min lockout, see [Sync System: Rate Limiting](sync.md#rate-limiting)) |
-| `500` | `{ "error": "..." }` | D1 unreachable or internal error |
+| `400` / `413` | `{ "error": "..." }` | Malformed or oversized request (limits are in `src/routes/api/http.ts`) |
+| `500` | `{ "error": "Internal server error" }` | D1 unreachable or internal error |
 
 Successful authentication transparently upgrades legacy v1 password hashes to v2 PBKDF2-based hashes. See [Encryption: Password Hashing](encryption.md#password-hashing).
 
 ## `POST /api/feeds`
 
-Fetch developer news feeds from multiple sources. Returns items grouped by source for client-side curation. **No auth required.**
+Fetch developer news for a profile. **No auth required.**
 
 **Request:**
 ```json
@@ -29,34 +30,33 @@ Fetch developer news feeds from multiple sources. Returns items grouped by sourc
   "frameworks": ["React"],
   "tools": ["Docker"],
   "topics": ["AI/ML & LLMs"],
+  "windowDays": 7,
   "resolvedMappings": {
     "Homelab": {
-      "subreddits": ["selfhosted", "homelab"],
       "lobstersTags": ["selfhosted"],
-      "devtoTags": ["homelab"]
+      "devtoTags": ["homelab"],
+      "githubRepo": "home-assistant/core"
     }
   }
 }
 ```
 
-**Response:**
-```json
-{
-  "feeds": {
-    "hn": [{ "title": "...", "url": "...", "discussionUrl": "...", "score": 100, "source": "HN", "date": 1706000000000 }],
-    "lobsters": [{ "title": "...", "url": "...", "score": 50, "source": "Lobsters" }],
-    "reddit": [{ "title": "...", "url": "...", "score": 200, "source": "r/rust" }],
-    "github": [{ "title": "...", "url": "...", "score": 1000, "source": "GitHub (Rust)" }],
-    "devto": [{ "title": "...", "url": "...", "score": 30, "source": "Dev.to" }]
-  }
-}
-```
+**Response:** items grouped by source.
 
-Feed items have `title`, `url`, `score`, and `source`. HN, Lobsters, and Reddit items also include `discussionUrl` (link to comments when the primary URL is an article) and `date` (Unix timestamp in milliseconds). Items older than 7 days are filtered out server-side.
+| Key | Source |
+|-----|--------|
+| `releases` | New versions, from endoflife.date or a repository's GitHub releases. Prereleases are left out. |
+| `advisories` | GitHub security advisories for the packages the profile uses |
+| `hn` | Hacker News stories from the whole window, via Algolia |
+| `lobsters` | Lobsters hottest, plus stories with matching tags |
+| `github` | Popular new repositories |
+| `devto` | Dev.to articles with matching tags |
 
-The client curates HN/Lobsters items via a lightweight call to the configured curation provider before including in the prompt. Reddit, GitHub, and Dev.to are already profile-targeted.
+Items have `title`, `url`, `score` and `source`, and where known `date` (Unix milliseconds) and `discussionUrl`. Anything older than `windowDays` is left out.
 
-Responses set CORS headers (`Access-Control-Allow-Origin: *`, etc.) so the endpoint can be hit from any origin. An `OPTIONS /api/feeds` handler answers preflight requests. On fetch failure the endpoint still returns HTTP 200 with `{ items: 0, context: '', error: '...' }` to keep the client pipeline non-fatal.
+A source that fails is returned as an empty list, so one outage doesn't stop a diff. Upstream responses are cached for 10 minutes. The endpoint is for this site only and sends no CORS headers.
+
+The client has the curation provider pick the relevant `hn` and `lobsters` items. The other sources already match the profile.
 
 ## `GET /api/fetch-article?url=...`
 
@@ -110,9 +110,9 @@ Required fields: `name`, `password_hash`, `encrypted_api_key`, `salt`. Missing r
 }
 ```
 
-## `GET /api/profile/{id}?password_hash=...`
+## `GET /api/profile/{id}`
 
-Get full profile data including encrypted API keys. Requires password. Supports `include_data=true` query param to also return encrypted diffs and stars.
+Get full profile data including encrypted API keys. Send the hashed password as `Authorization: Bearer salt:hash`. (`?password_hash=` still works for CLI versions up to 1.3.0, but ends up in logs.) Supports `include_data=true` query param to also return encrypted diffs and stars.
 
 **Response:**
 ```json
@@ -128,7 +128,6 @@ Get full profile data including encrypted API keys. Requires password. Supports 
   "depth": "standard",
   "custom_focus": null,
   "resolved_sources": null,
-  "content_hash": null,
   "content_updated_at": "2026-01-26T04:13:00Z"
 }
 ```
@@ -148,7 +147,7 @@ Update profile metadata. Requires password in request body.
   "frameworks": ["Svelte"],
   "tools": [],
   "topics": [],
-  "depth": "detailed",
+  "depth": "deep",
   "custom_focus": "...",
   "resolved_sources": {}
 }
@@ -161,9 +160,9 @@ Only fields present in the request are updated. Allowed fields: `name`, `languag
 { "success": true }
 ```
 
-## `DELETE /api/profile/{id}?password_hash=...`
+## `DELETE /api/profile/{id}`
 
-Delete a profile and all associated diffs and stars (cascade). Requires password.
+Delete a profile and all its diffs, stars and TLDRs (cascade). Takes the same `Authorization` header as `GET`.
 
 **Response:**
 ```json
@@ -231,7 +230,7 @@ All `*_hash` fields are optional. When provided, the server skips returning that
 
 ## `POST /api/profile/{id}/sync`
 
-Upload content and deletions. Requires password. The server enforces a cap of 50 diffs per profile, deleting the oldest beyond that limit.
+Upload content and deletions. Requires password. The server keeps the newest 50 diffs of a profile, plus any that have stars.
 
 **Request:**
 ```json
@@ -244,6 +243,7 @@ Upload content and deletions. Requires password. The server enforces a cap of 50
   "deleted_diff_ids": ["uuid"],
   "deleted_star_ids": ["uuid"],
   "deleted_tldr_ids": ["diffId:pIndex"],
+  "base": { "diffs_hash": "hex...", "stars_hash": "hex...", "tldrs_hash": "hex..." },
   "diffs_hash": "hex...",
   "stars_hash": "hex...",
   "tldrs_hash": "hex...",
@@ -252,6 +252,8 @@ Upload content and deletions. Requires password. The server enforces a cap of 50
   "profile": { "name": "...", "languages": [], "..." : "..." }
 }
 ```
+
+`base` holds the hashes the client last saw on the server. If they no longer match, another device has synced since: the server saves nothing and returns `409`, and the client downloads and tries again.
 
 !!! note "Public Diffs"
     For [public diffs](public-diff-sharing.md), `encrypted_data` contains plaintext JSON (starts with `{`) instead of an encrypted base64 blob. The server detects this format and serves public diffs via `/api/diff/{id}/public`.
@@ -277,6 +279,8 @@ Upload content and deletions. Requires password. The server enforces a cap of 50
 }
 ```
 
+The response has a `rejected` object listing the IDs of any items that weren't saved because they belong to another profile.
+
 ## `GET /api/profile/{id}/sync?diffs_hash=...&stars_hash=...&tldrs_hash=...`
 
 Quick sync check — compares client hashes against server to determine if sync is needed. **No auth required.** Returns 404 if the profile doesn't exist.
@@ -297,7 +301,7 @@ Quick sync check — compares client hashes against server to determine if sync 
 
 ## `POST /api/profile/{id}/password`
 
-Change sync password. Re-encrypts all data (all API keys, diffs, stars) with the new password client-side, then uploads everything in an atomic batch.
+Change sync password. Re-encrypts all data (all API keys, diffs, stars) with the new password client-side, then uploads everything in an atomic batch that replaces what the server had. `diffs`, `stars` and `tldrs` are all required, because anything missing would be deleted. CLI versions up to 1.3.0 don't send `tldrs`, so they are told to update. Takes `base`, as for `sync`.
 
 **Request:**
 ```json
@@ -341,7 +345,7 @@ Retrieve a publicly shared diff. Returns 404 if the diff doesn't exist or is pri
 
 `profile_name` falls back to `"Anonymous"` when the profile lookup returns no name. `window_days` is optional.
 
-**Cache Headers:** `Cache-Control: public, max-age=86400`, `Cache-Tag: diff-{id}`
+**Cache Headers:** `Cache-Control: public, max-age=60, s-maxage=300`, `Cache-Tag: diff-{id}`
 
 ---
 
@@ -369,7 +373,7 @@ Get public profile info for import flow. **No auth required.** Response includes
 
 ## Share Code Endpoints
 
-Short-lived 4-character codes for cross-device profile imports without typing the full UUID. Backed by KV with a 120-second TTL.
+Short-lived 8-character codes, shown as `diff-xxxx-xxxx`, for cross-device profile imports without typing the full UUID. Backed by KV with a 120-second TTL.
 
 ### `POST /api/share-code`
 
@@ -382,7 +386,7 @@ Mint a new share code for a profile. **No auth required at the endpoint** — po
 
 **Response:**
 ```json
-{ "code": "AB12", "expires_in": 120 }
+{ "code": "ABCD2345" }
 ```
 
 ### `GET /api/share-code/{code}`

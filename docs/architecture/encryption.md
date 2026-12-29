@@ -12,7 +12,7 @@ diff·log uses client-side encryption to protect sensitive data. The server only
 |------|-----------|-----------|
 | API Keys | Yes | AES-256-GCM |
 | Diffs | Yes | AES-256-GCM |
-| Stars | Yes | AES-256-GCM |
+| Stars and TLDRs | Yes | AES-256-GCM |
 | Profile metadata | No | Plaintext |
 | Password | Hashed | SHA-256 (transport) + PBKDF2 (server) |
 
@@ -28,7 +28,7 @@ The following fields are stored in plaintext on the server:
 - `depth` - reading preference (`quick`, `standard`, `deep`)
 - `custom_focus` - optional custom focus text
 
-This is intentional: profile preferences are low-sensitivity data (similar to a public GitHub profile) and need to be readable for the share page preview. Anyone with the profile ID can view these via [`GET /api/share/{id}`](api.md#get-apishareid).
+This is intentional: profile preferences are low-sensitivity data (similar to a public GitHub profile) and need to be readable for the share page preview. Anyone with the profile ID can view these, except `custom_focus`, via [`GET /api/share/{id}`](api.md#get-apishareid).
 
 ## Encryption Algorithm
 
@@ -194,8 +194,8 @@ The `v2:` prefix distinguishes server-hashed passwords from legacy v1 hashes (pl
 
 ### Why Two Layers?
 
-- **Client-side SHA-256**: Prevents the raw password from being sent to the server, even over TLS
-- **Server-side PBKDF2**: Ensures that a database breach doesn't expose passwords to offline cracking. Without this, the single-round SHA-256 transport hash could be cracked at billions of guesses/sec
+- **Client-side SHA-256**: Keeps the password itself out of requests. It is a fast hash, so whoever controls the server could still guess a weak password from it. The [plan to fix this](../future/key-derivation.md) derives the login separately.
+- **Server-side PBKDF2**: Ensures that a database breach makes offline guessing slow (weak passwords can still be found). Without this, the single-round SHA-256 transport hash could be cracked at billions of guesses/sec
 
 ## Content Hash
 

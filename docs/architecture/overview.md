@@ -57,7 +57,8 @@ src/
 │   │   ├── providers.ts       # AI provider configuration
 │   │   ├── llm.ts             # Multi-provider LLM abstraction
 │   │   ├── search.ts          # Web search providers
-│   │   ├── feeds.ts           # Feed fetching and curation
+│   │   ├── sources.ts         # Feed sources for each built-in interest
+│   │   ├── feeds.ts           # Source resolution and feed curation
 │   │   ├── prompt.ts          # Prompt construction
 │   │   ├── sync.ts            # Sync utilities, types
 │   │   ├── sync-core.ts       # Sync primitives shared with the CLI
@@ -112,10 +113,12 @@ src/routes/api/
 │       ├── status/+server.ts     # Sync status check
 │       └── sync/+server.ts       # Upload content
 ├── share/[id]/+server.ts         # Public profile info (shared profiles)
-├── share-code/                   # Short-lived 4-char codes for cross-device imports
-│   ├── +server.ts                # POST: mint, GET: list
-│   └── [code]/+server.ts         # GET/HEAD: resolve, DELETE: revoke
+├── share-code/                   # Short-lived 8-character codes for cross-device imports
+│   ├── +server.ts                # POST: mint
+│   └── [code]/+server.ts         # GET: resolve and use up, HEAD: check
 ├── cli/auth/[code]/+server.ts    # CLI login relay (browser ↔ CLI handoff)
+├── http.ts                       # Request parsing, limits and errors
+├── content-store.ts              # Saving items, refusing conflicting uploads
 ├── auth.ts                       # Shared auth helpers (hashing, rate limit)
 └── types.ts                      # Shared types
 ```
@@ -159,23 +162,25 @@ CREATE TABLE diffs (
 );
 
 CREATE TABLE stars (
-  id TEXT PRIMARY KEY,
+  id TEXT NOT NULL,                 -- "diffId:pIndex"
   profile_id TEXT NOT NULL,
   encrypted_data TEXT NOT NULL,
   created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (profile_id, id),
   FOREIGN KEY (profile_id) REFERENCES profiles(id) ON DELETE CASCADE
 );
 
 CREATE TABLE tldrs (
-  id TEXT PRIMARY KEY,              -- "diffId:pIndex"
+  id TEXT NOT NULL,                 -- "diffId:pIndex"
   profile_id TEXT NOT NULL,
   encrypted_data TEXT NOT NULL,
   created_at TEXT DEFAULT (datetime('now')),
+  PRIMARY KEY (profile_id, id),
   FOREIGN KEY (profile_id) REFERENCES profiles(id) ON DELETE CASCADE
 );
 ```
 
-The current schema is the union of migrations `0001_initial.sql` through `0004_add_tldrs.sql` in `migrations/`.
+The current schema is the union of migrations `0001_initial.sql` through `0005_scope_stars_and_tldrs_to_profile.sql` in `migrations/`.
 
 ## Data Flow
 
@@ -195,7 +200,7 @@ sequenceDiagram
         C->>F: Fetch feeds (grouped by source)
     end
     AI-->>C: Web search results
-    F-->>C: HN, Lobsters, Reddit, GitHub, Dev.to items
+    F-->>C: Releases, advisories, HN, Lobsters, GitHub, Dev.to items
     C->>AI: Curate HN/Lobsters for relevance (curation provider)
     AI-->>C: Filtered feed items
     C->>C: Build prompt with web results + curated feeds

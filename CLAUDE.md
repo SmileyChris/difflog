@@ -39,7 +39,7 @@ Domain-driven store modules using Svelte 5 `$state()` runes:
 - `profiles.svelte.ts` — Profile state and CRUD operations
 - `history.svelte.ts` — Diff history and streak calculations
 - `stars.svelte.ts` — Bookmarks management
-- `tldrs.svelte.ts` — TLDR article summaries (local-only, not synced)
+- `tldrs.svelte.ts` — TLDR article summaries (synced like diffs and stars)
 - `sync.svelte.ts` — Cloud sync state and operations
 - `ui.svelte.ts` — Transient UI state (dropdowns, modals)
 - `operations.svelte.ts` — Cross-domain composite operations
@@ -88,13 +88,17 @@ Local-first with optional password-protected cloud sync via Cloudflare D1. All d
 - `src/lib/stores/operations.svelte.ts` — Composite operations (addDiff, deleteDiff, etc.)
 - `src/lib/utils/providers.ts` — Provider capabilities and step configuration
 - `src/lib/utils/llm.ts` — Multi-provider LLM abstraction (curation + synthesis)
+- `src/lib/utils/sources.ts` — Feed sources for every built-in language, framework, tool and topic
+- `src/routes/api/feeds/+server.ts` — Fetches HN, Lobsters, GitHub, Dev.to, releases and security advisories
 - `src/lib/utils/search.ts` — Web search providers (Serper, Perplexity, OpenAI, Anthropic)
 - `src/lib/utils/prompt.ts` — Prompt construction for diff generation
-- `src/lib/utils/sync.ts` — Sync utilities (encryption, API calls)
+- `src/lib/utils/sync-core.ts` — Merging, encrypting and tracking changes, shared by the web app and the CLI
+- `src/lib/utils/sync.ts` — Sync API calls, shared by the web app and the CLI
 - `src/lib/utils/crypto.ts` — Client-side encryption (AES-GCM, PBKDF2)
 - `src/lib/utils/markdown.ts` — Markdown-to-HTML renderer with `data-p` indices for bookmarking
 - `src/lib/utils/tldr.ts` — Article fetching (via Jina Reader) and LLM summarization for TLDR feature
-- `svelte.config.js` — SvelteKit configuration (Cloudflare adapter)
+- `svelte.config.js` — SvelteKit configuration (Cloudflare adapter, content security policy)
+- `src/hooks.server.ts` — Security headers
 - `vite.config.ts` — Vite configuration
 
 ## Testing
@@ -102,7 +106,13 @@ Local-first with optional password-protected cloud sync via Cloudflare D1. All d
 ```bash
 bun test                                # Run all tests
 bun test src/lib/utils/sync.test.ts     # Run specific test file
+bun run check                           # Type check; keep it at 0 errors
 ```
+
+- `src/test/server.ts` runs the real API routes against an in-memory SQLite with the real migrations.
+- `src/test/device.ts` runs the stores as separate browser devices against it, for sync tests.
+
+A new provider or other site called from the browser must be added to `connect-src` in `svelte.config.js`.
 
 ## Styling
 
