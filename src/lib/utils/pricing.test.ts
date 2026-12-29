@@ -28,14 +28,14 @@ describe('pricing.ts', () => {
   });
 
   describe('calculateLLMCost', () => {
-    test('haiku 4.5', () => {
-      const cost = calculateLLMCost('claude-haiku-4-5', 1_000_000, 1_000_000);
-      expect(cost).toBeCloseTo(1 + 5);
+    test('haiku 5.5', () => {
+      const cost = calculateLLMCost('claude-haiku-5-5', 1_000_000, 1_000_000);
+      expect(cost).toBeCloseTo(0.1 + 0.5);
     });
 
-    test('deepseek v4 flash', () => {
-      const cost = calculateLLMCost('deepseek-v4-flash', 500_000, 500_000);
-      expect(cost).toBeCloseTo((0.14 + 0.28) / 2);
+    test('deepseek flash', () => {
+      const cost = calculateLLMCost('deepseek-flash', 500_000, 500_000);
+      expect(cost).toBeCloseTo((0.3 + 1.2) / 2);
     });
 
     test('unknown model returns 0', () => {
@@ -45,9 +45,9 @@ describe('pricing.ts', () => {
 
   describe('getModelPricing', () => {
     test('known model', () => {
-      const p = getModelPricing('claude-sonnet-4-6');
-      expect(p?.inputPer1M).toBe(3);
-      expect(p?.outputPer1M).toBe(15);
+      const p = getModelPricing('claude-sonnet-5-6');
+      expect(p?.inputPer1M).toBe(2);
+      expect(p?.outputPer1M).toBe(10);
     });
 
     test('unknown model returns null', () => {
@@ -57,8 +57,8 @@ describe('pricing.ts', () => {
 
   describe('estimateModelStepCost', () => {
     test('synthesis uses larger token bucket than curation', () => {
-      const synth = estimateModelStepCost('claude-sonnet-4-6', 'synthesis');
-      const cur = estimateModelStepCost('claude-sonnet-4-6', 'curation');
+      const synth = estimateModelStepCost('claude-sonnet-5-6', 'synthesis');
+      const cur = estimateModelStepCost('claude-sonnet-5-6', 'curation');
       expect(synth).toBeGreaterThan(cur);
     });
   });
@@ -93,7 +93,7 @@ describe('pricing.ts', () => {
       const baseline = estimateDiffCost({ synthesis: 'anthropic' });
       const opus = estimateDiffCost(
         { synthesis: 'anthropic' },
-        { synthesis: 'claude-opus-4-7' },
+        { synthesis: 'claude-opus-5-6' },
       );
       expect(opus.min).toBeGreaterThan(baseline.min);
     });

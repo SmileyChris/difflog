@@ -137,14 +137,14 @@ describe('resolveSourcesForItem', () => {
 
   test('returns resolved mapping from AI response', async () => {
     const mockResponse = {
+      stop_reason: 'end_turn',
       content: [{
-        type: 'tool_use',
-        name: 'submit_sources',
-        input: {
+        type: 'text',
+        text: JSON.stringify({
           subreddits: ['selfhosted', 'homelab'],
           lobstersTags: ['selfhosted'],
           devtoTags: ['homelab', 'selfhosted'],
-        },
+        }),
       }],
     };
 
@@ -170,9 +170,10 @@ describe('resolveSourcesForItem', () => {
       return Promise.resolve({
         ok: true,
         json: () => Promise.resolve({
+          stop_reason: 'end_turn',
           content: [{
-            type: 'tool_use',
-            input: { subreddits: [], lobstersTags: [], devtoTags: [] },
+            type: 'text',
+            text: JSON.stringify({ subreddits: [], lobstersTags: [], devtoTags: [] }),
           }],
         }),
       });
@@ -185,9 +186,10 @@ describe('resolveSourcesForItem', () => {
     expect(capturedRequest.options.headers['x-api-key']).toBe('test-api-key');
 
     const body = JSON.parse(capturedRequest.options.body);
-    expect(body.model).toBe('claude-haiku-4-5');
-    expect(body.tools[0].name).toBe('submit_result');
-    expect(body.tool_choice).toEqual({ type: 'tool', name: 'submit_result' });
+    expect(body.model).toBe('claude-haiku-5-5');
+    expect(body.output_config.format.type).toBe('json_schema');
+    expect(body.output_config.format.schema.additionalProperties).toBe(false);
+    expect(body.tool_choice).toBeUndefined();
     expect(body.messages[0].content).toContain('language');
     expect(body.messages[0].content).toContain('Zig');
   });
@@ -219,10 +221,11 @@ describe('resolveSourcesForItem', () => {
     });
   });
 
-  test('returns empty mapping when no tool_use in response', async () => {
+  test('returns empty mapping when response is not valid JSON', async () => {
     globalThis.fetch = mock(() => Promise.resolve({
       ok: true,
       json: () => Promise.resolve({
+        stop_reason: 'end_turn',
         content: [{ type: 'text', text: 'Some text response' }],
       }),
     })) as any;
@@ -240,12 +243,13 @@ describe('resolveSourcesForItem', () => {
     globalThis.fetch = mock(() => Promise.resolve({
       ok: true,
       json: () => Promise.resolve({
+        stop_reason: 'end_turn',
         content: [{
-          type: 'tool_use',
-          input: {
+          type: 'text',
+          text: JSON.stringify({
             subreddits: ['homelab'],
             // lobstersTags and devtoTags missing
-          },
+          }),
         }],
       }),
     })) as any;
@@ -279,13 +283,14 @@ describe('resolved mappings integration', () => {
     globalThis.fetch = mock(() => Promise.resolve({
       ok: true,
       json: () => Promise.resolve({
+        stop_reason: 'end_turn',
         content: [{
-          type: 'tool_use',
-          input: {
+          type: 'text',
+          text: JSON.stringify({
             subreddits: ['selfhosted', 'homelab'],
             lobstersTags: ['selfhosted'],
             devtoTags: ['homelab'],
-          },
+          }),
         }],
       }),
     })) as any;
@@ -347,10 +352,10 @@ describe('curateGeneralFeeds', () => {
     globalThis.fetch = mock(() => Promise.resolve({
       ok: true,
       json: () => Promise.resolve({
+        stop_reason: 'end_turn',
         content: [{
-          type: 'tool_use',
-          name: 'select_relevant',
-          input: { indices: [0, 2, 4] }, // Rust, React, Docker items
+          type: 'text',
+          text: JSON.stringify({ indices: [0, 2, 4] }), // Rust, React, Docker items
         }],
       }),
     })) as any;
@@ -371,9 +376,10 @@ describe('curateGeneralFeeds', () => {
       return Promise.resolve({
         ok: true,
         json: () => Promise.resolve({
+          stop_reason: 'end_turn',
           content: [{
-            type: 'tool_use',
-            input: { indices: [0] },
+            type: 'text',
+            text: JSON.stringify({ indices: [0] }),
           }],
         }),
       });
@@ -386,9 +392,10 @@ describe('curateGeneralFeeds', () => {
     expect(capturedRequest.options.headers['x-api-key']).toBe('test-api-key');
 
     const body = JSON.parse(capturedRequest.options.body);
-    expect(body.model).toBe('claude-haiku-4-5');
-    expect(body.tools[0].name).toBe('submit_result');
-    expect(body.tool_choice).toEqual({ type: 'tool', name: 'submit_result' });
+    expect(body.model).toBe('claude-haiku-5-5');
+    expect(body.output_config.format.type).toBe('json_schema');
+    expect(body.output_config.format.schema.additionalProperties).toBe(false);
+    expect(body.tool_choice).toBeUndefined();
     // Check that items are included with indices
     expect(body.messages[0].content).toContain('[0]');
     expect(body.messages[0].content).toContain('New Rust feature released');
@@ -433,9 +440,10 @@ describe('curateGeneralFeeds', () => {
     globalThis.fetch = mock(() => Promise.resolve({
       ok: true,
       json: () => Promise.resolve({
+        stop_reason: 'end_turn',
         content: [{
-          type: 'tool_use',
-          input: { indices: [0, 99, -1, 2] }, // 99 and -1 are invalid
+          type: 'text',
+          text: JSON.stringify({ indices: [0, 99, -1, 2] }), // 99 and -1 are invalid
         }],
       }),
     })) as any;

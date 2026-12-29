@@ -1,13 +1,12 @@
 import { browser } from '$app/environment';
 import { persist } from './persist.svelte';
 import { getAnthropicKey, type Profile } from '$lib/utils/sync';
-import { getPreviousDefaultModel, type ProviderStep } from '$lib/utils/providers';
 
 // Persisted state
 const _profiles = persist<Record<string, Profile>>('difflog-profiles', {});
 
 /**
- * Seed `modelSelections` from the implicit previous defaults for any profile
+ * Seed empty `modelSelections` (= current provider defaults) for any profile
  * that predates the per-step model picker, then record the seed flag so peers
  * (CLI / other devices) treat this profile as authoritative on its next sync.
  * Returns true if the profile was changed.
@@ -15,15 +14,7 @@ const _profiles = persist<Record<string, Profile>>('difflog-profiles', {});
 function seedLegacyModelSelections(profile: Profile): boolean {
 	if (profile.migrations?.modelSelectionsSeeded) return false;
 	if (!profile.modelSelections) {
-		const seeded: Record<string, string | null> = { search: null, curation: null, synthesis: null };
-		const sel = profile.providerSelections;
-		if (sel) {
-			for (const s of ['search', 'curation', 'synthesis'] as ProviderStep[]) {
-				const pid = sel[s];
-				if (pid) seeded[s] = getPreviousDefaultModel(pid, s);
-			}
-		}
-		profile.modelSelections = seeded as Profile['modelSelections'];
+		profile.modelSelections = { search: null, curation: null, synthesis: null };
 	}
 	profile.migrations = { ...profile.migrations, modelSelectionsSeeded: true };
 	return true;

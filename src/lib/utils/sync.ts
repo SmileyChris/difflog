@@ -609,7 +609,7 @@ export async function downloadContent(
       };
       // modelSelections merge: if remote ran the seed migration and we haven't,
       // adopt remote wholesale to avoid clobbering the user's actual picks with
-      // our locally-seeded previousDefault values. Otherwise local-precedence.
+      // our locally-seeded defaults. Otherwise local-precedence.
       const remoteSeeded = result.migrations?.modelSelectionsSeeded === true;
       const localSeeded = profile.migrations?.modelSelectionsSeeded === true;
       if (remoteSeeded && !localSeeded) {

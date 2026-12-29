@@ -146,17 +146,9 @@ export async function validateGeminiKey(apiKey: string): Promise<boolean> {
  */
 export async function validatePerplexityKey(apiKey: string): Promise<boolean> {
   try {
-    const response = await fetch('https://api.perplexity.ai/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: 'sonar',
-        messages: [{ role: 'user', content: 'test' }],
-        max_tokens: 1,
-      }),
+    const response = await fetch('https://api.perplexity.ai/v1/models', {
+      method: 'GET',
+      headers: { 'Authorization': `Bearer ${apiKey}` },
     });
     // 200 = valid, 401 = invalid key, other errors might be rate limits
     return response.ok || response.status === 429;

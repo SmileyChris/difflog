@@ -62,7 +62,7 @@ export interface ProviderSelections {
   synthesis?: string | null;
 }
 
-/** Per-step model override (e.g. claude-opus-4-7 for synthesis) */
+/** Per-step model override (e.g. claude-opus-5-6 for synthesis) */
 export interface ModelSelections {
   search?: string | null;
   curation?: string | null;
@@ -73,7 +73,7 @@ export interface ModelSelections {
  *  Travels in the encrypted keys blob so peers can see which seeds are
  *  authoritative without re-running them. */
 export interface ProfileMigrations {
-  /** previousDefault models seeded into modelSelections after per-step picker shipped */
+  /** modelSelections seeded after per-step picker shipped */
   modelSelectionsSeeded?: boolean;
 }
 

@@ -265,7 +265,7 @@ TLDR summaries are first-class synced content. The status, content, and sync end
 
 ### `modelSelections` Migration Flag
 
-Existing profiles that pre-date the per-step model picker get a one-time seed of `modelSelections` derived from each provider's `previousDefault`. The migration is recorded on the profile as `migrations.modelSelectionsSeeded: true`. On merge, the rule is:
+Existing profiles that pre-date the per-step model picker get a one-time seed of empty `modelSelections`, which resolve to each provider's current default. The migration is recorded on the profile as `migrations.modelSelectionsSeeded: true`. On merge, the rule is:
 
 - If **remote** ran the seed and **local** hasn't → adopt remote `modelSelections` wholesale. This prevents a freshly-installed client from clobbering deliberate picks with its own seeded defaults.
 - Otherwise → local-precedence merge over remote (the usual rule).

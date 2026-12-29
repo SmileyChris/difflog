@@ -7,13 +7,11 @@ import type { ProviderSelections, ModelSelections } from '../types/sync';
 export type ProviderStep = 'search' | 'curation' | 'synthesis';
 
 export interface ProviderModelOption {
-  id: string;       // API model ID (e.g. 'claude-opus-4-7')
-  label: string;    // Display name (e.g. 'Opus 4.7')
+  id: string;       // API model ID (e.g. 'claude-opus-5-6')
+  label: string;    // Display name (e.g. 'Opus 5.6')
   isDefault: boolean;
   /** Hide from new selections; still usable if profile already picked it. */
   deprecated?: boolean;
-  /** Was the implicit default before model picker existed. Used for back-compat seeding. */
-  previousDefault?: boolean;
 }
 
 export interface ProviderConfig {
@@ -36,17 +34,15 @@ export const PROVIDERS: Record<string, ProviderConfig> = {
     capabilities: ['search', 'curation', 'synthesis'],
     models: {
       search: [
-        { id: 'claude-sonnet-4-6', label: 'Sonnet 4.6', isDefault: true },
-        { id: 'claude-sonnet-4-5', label: 'Sonnet 4.5', isDefault: false, deprecated: true, previousDefault: true },
+        { id: 'claude-sonnet-5-6', label: 'Sonnet 5.6', isDefault: true },
       ],
       curation: [
-        { id: 'claude-haiku-4-5', label: 'Haiku 4.5', isDefault: true, previousDefault: true },
+        { id: 'claude-haiku-5-5', label: 'Haiku 5.5', isDefault: true },
       ],
       synthesis: [
-        { id: 'claude-haiku-4-5', label: 'Haiku 4.5', isDefault: false },
-        { id: 'claude-sonnet-4-6', label: 'Sonnet 4.6', isDefault: true },
-        { id: 'claude-sonnet-4-5', label: 'Sonnet 4.5', isDefault: false, deprecated: true, previousDefault: true },
-        { id: 'claude-opus-4-7', label: 'Opus 4.7', isDefault: false },
+        { id: 'claude-haiku-5-5', label: 'Haiku 5.5', isDefault: false },
+        { id: 'claude-sonnet-5-6', label: 'Sonnet 5.6', isDefault: true },
+        { id: 'claude-opus-5-6', label: 'Opus 5.6', isDefault: false },
       ],
     },
     keyPlaceholder: 'sk-ant-...',
@@ -67,10 +63,10 @@ export const PROVIDERS: Record<string, ProviderConfig> = {
     label: 'Perplexity',
     capabilities: ['search', 'synthesis'],
     models: {
-      search: [{ id: 'sonar', label: 'Sonar', isDefault: true }],
+      // Search uses the Search API directly, so there is no model to pick
       synthesis: [
-        { id: 'sonar-pro', label: 'Sonar Pro', isDefault: true },
-        { id: 'sonar-reasoning-pro', label: 'Sonar Reasoning Pro', isDefault: false },
+        { id: 'perplexity/sonar', label: 'Sonar', isDefault: true },
+        { id: 'perplexity/glm-5.3', label: 'GLM 5.3', isDefault: false },
       ],
     },
     keyPlaceholder: 'pplx-...',
@@ -84,13 +80,11 @@ export const PROVIDERS: Record<string, ProviderConfig> = {
     capabilities: ['curation', 'synthesis'],
     models: {
       curation: [
-        { id: 'deepseek-v4-flash', label: 'V4 Flash', isDefault: true },
-        { id: 'deepseek-chat', label: 'Chat (V3)', isDefault: false, deprecated: true, previousDefault: true },
+        { id: 'deepseek-flash', label: 'V4.1 Flash', isDefault: true },
       ],
       synthesis: [
-        { id: 'deepseek-v4-flash', label: 'V4 Flash', isDefault: true },
+        { id: 'deepseek-flash', label: 'V4.1 Flash', isDefault: true },
         { id: 'deepseek-v4-pro', label: 'V4 Pro', isDefault: false },
-        { id: 'deepseek-chat', label: 'Chat (V3)', isDefault: false, deprecated: true, previousDefault: true },
       ],
     },
     keyPlaceholder: 'sk-...',
@@ -102,22 +96,49 @@ export const PROVIDERS: Record<string, ProviderConfig> = {
     label: 'Google Gemini',
     capabilities: ['curation', 'synthesis'],
     models: {
+      // Legacy entries still work and are cheaper than their successors, so
+      // profiles that picked them keep them rather than being moved.
       curation: [
-        { id: 'gemini-3.1-flash-lite', label: '3.1 Flash Lite', isDefault: true },
-        { id: 'gemini-3-flash-preview', label: '3 Flash', isDefault: false },
-        { id: 'gemini-2.5-flash', label: '2.5 Flash', isDefault: false, deprecated: true, previousDefault: true },
+        { id: 'gemini-3.5-flash-lite', label: '3.5 Flash Lite', isDefault: true },
+        { id: 'gemini-3.1-flash-lite', label: '3.1 Flash Lite', isDefault: false, deprecated: true }, // shuts down 2027-05-07
+        { id: 'gemini-3-flash-preview', label: '3 Flash', isDefault: false, deprecated: true },
       ],
       synthesis: [
-        { id: 'gemini-3.1-flash-lite', label: '3.1 Flash Lite', isDefault: true },
-        { id: 'gemini-3-flash-preview', label: '3 Flash', isDefault: false },
-        { id: 'gemini-3.1-pro-preview', label: '3.1 Pro', isDefault: false },
-        { id: 'gemini-2.5-flash', label: '2.5 Flash', isDefault: false, deprecated: true, previousDefault: true },
+        { id: 'gemini-3.5-flash-lite', label: '3.5 Flash Lite', isDefault: true },
+        { id: 'gemini-helium', label: 'Helium', isDefault: false },
+        { id: 'gemini-4-carbon', label: '4 Carbon', isDefault: false },
+        { id: 'gemini-3.1-flash-lite', label: '3.1 Flash Lite', isDefault: false, deprecated: true }, // shuts down 2027-05-07
+        { id: 'gemini-3-flash-preview', label: '3 Flash', isDefault: false, deprecated: true },
+        { id: 'gemini-3.1-pro-preview', label: '3.1 Pro', isDefault: false, deprecated: true },
       ],
     },
     keyPlaceholder: 'AI...',
     docsUrl: 'https://aistudio.google.com/apikey',
   },
 };
+
+/**
+ * Saved model picks that move to a newer model automatically. Only for models
+ * that are retired by their provider, or whose successor costs less; anything
+ * else stays in PROVIDERS marked `deprecated` so a user's costs never rise
+ * without them choosing it.
+ */
+const MODEL_SUCCESSORS: Record<string, string> = {
+  'claude-haiku-4-5': 'claude-haiku-5-5',
+  'claude-sonnet-4-5': 'claude-sonnet-5-6',
+  'claude-sonnet-4-6': 'claude-sonnet-5-6',
+  'claude-opus-4-7': 'claude-opus-5-6',
+  'deepseek-chat': 'deepseek-flash',
+  'deepseek-v4-flash': 'deepseek-flash',
+  'gemini-2.5-flash': 'gemini-3.5-flash-lite',
+  'sonar-pro': 'perplexity/sonar',
+  'sonar-reasoning-pro': 'perplexity/sonar',
+};
+
+/** Replace a superseded model ID with its successor; other IDs pass through. */
+export function upgradeModelId(modelId: string): string {
+  return MODEL_SUCCESSORS[modelId] ?? modelId;
+}
 
 export const PROVIDER_LIST = Object.values(PROVIDERS);
 export const PROVIDER_IDS = Object.keys(PROVIDERS) as (keyof typeof PROVIDERS)[];
@@ -224,7 +245,8 @@ export function getModelsForStep(providerId: string, step: ProviderStep): Provid
 }
 
 /**
- * Resolve the effective model for a step: explicit override (if still registered)
+ * Resolve the effective model for a step: explicit override (upgraded to its
+ * successor if superseded, and still registered)
  * > default from provider > null. Orphaned model ids (removed from PROVIDERS)
  * silently fall back to the current default so the API call doesn't 404 with a
  * stale name.
@@ -235,21 +257,13 @@ export function resolveModel(
   modelSelections?: ModelSelections | null,
 ): string | null {
   if (!providerId) return null;
-  const stored = modelSelections?.[step];
-  if (stored) {
+  const saved = modelSelections?.[step];
+  if (saved) {
+    const stored = upgradeModelId(saved);
     const known = PROVIDERS[providerId]?.models?.[step]?.some(m => m.id === stored);
     if (known) return stored;
   }
   return getDefaultModel(providerId, step);
-}
-
-/**
- * Model that was the implicit default before per-step model picker existed.
- * Used to seed `modelSelections` for profiles created prior to the picker.
- */
-export function getPreviousDefaultModel(providerId: string, step: ProviderStep): string | null {
-  const models = PROVIDERS[providerId]?.models?.[step];
-  return models?.find(m => m.previousDefault)?.id ?? null;
 }
 
 /**

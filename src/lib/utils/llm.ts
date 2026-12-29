@@ -5,6 +5,9 @@
 
 import type { ApiKeys } from './sync';
 import type { DiffPrompt } from './prompt';
+import { getDefaultModel } from './providers';
+import { calculateLLMCost } from './pricing';
+import { ANTHROPIC_FALLBACK_BETA, parseStructuredOutput, type AnthropicResponse } from './anthropic';
 
 export interface JsonSchema {
   type: 'object';
@@ -19,27 +22,25 @@ interface CompletionOptions {
   model?: string | null;
 }
 
-// Anthropic API response types
-interface AnthropicContentBlock {
-  type: string;
-  text?: string;
-  input?: unknown;
+/**
+ * Room for reasoning on top of the answer itself: current models think by
+ * default and those tokens count toward the output cap.
+ */
+const COMPLETION_THINKING_TOKENS = 4096;
+const SYNTHESIS_THINKING_TOKENS = 16384;
+
+const TRUNCATED_MESSAGE = 'Response truncated: the diff exceeded the token limit. Try a shallower depth setting.';
+
+interface GeminiResponse {
+  candidates?: { finishReason?: string; content?: { parts?: { text?: string; thought?: boolean }[] } }[];
+  usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
 }
 
-interface AnthropicToolUseBlock extends AnthropicContentBlock {
-  type: 'tool_use';
-  input: unknown;
-}
-
-interface AnthropicUsage {
-  input_tokens: number;
-  output_tokens: number;
-}
-
-interface AnthropicResponse {
-  content?: AnthropicContentBlock[];
-  stop_reason?: string;
-  usage?: AnthropicUsage;
+function geminiText(data: GeminiResponse): string {
+  return (data.candidates?.[0]?.content?.parts ?? [])
+    .filter(p => !p.thought)
+    .map(p => p.text ?? '')
+    .join('');
 }
 
 /**
@@ -109,8 +110,9 @@ async function completeWithDeepSeek<T>(
         'Authorization': `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: modelOverride || 'deepseek-v4-flash',
+        model: modelOverride || getDefaultModel('deepseek', 'curation'),
         max_tokens: maxTokens,
+        thinking: { type: 'disabled' },
         response_format: { type: 'json_object' },
         messages: [
           {
@@ -148,7 +150,7 @@ async function completeWithGemini<T>(
   maxTokens: number,
   modelOverride?: string | null
 ): Promise<T | null> {
-  const model = modelOverride || 'gemini-3.1-flash-lite';
+  const model = modelOverride || getDefaultModel('gemini', 'curation');
   try {
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
@@ -158,10 +160,10 @@ async function completeWithGemini<T>(
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: {
-            maxOutputTokens: maxTokens,
+            maxOutputTokens: maxTokens + COMPLETION_THINKING_TOKENS,
             responseMimeType: 'application/json',
             responseSchema: schema,
-            thinkingConfig: { thinkingBudget: 0 },
+            thinkingConfig: { thinkingLevel: 'LOW' },
           },
         }),
       }
@@ -172,8 +174,7 @@ async function completeWithGemini<T>(
       return null;
     }
 
-    const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-    const content = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    const content = geminiText((await res.json()) as GeminiResponse);
     if (!content) return null;
 
     return JSON.parse(content) as T;
@@ -184,7 +185,7 @@ async function completeWithGemini<T>(
 }
 
 /**
- * Anthropic API with tool_choice for structured output
+ * Anthropic API with structured output
  */
 async function completeWithAnthropic<T>(
   apiKey: string,
@@ -203,15 +204,13 @@ async function completeWithAnthropic<T>(
         'anthropic-dangerous-direct-browser-access': 'true',
       },
       body: JSON.stringify({
-        model: modelOverride || 'claude-haiku-4-5',
-        max_tokens: maxTokens,
+        model: modelOverride || getDefaultModel('anthropic', 'curation'),
+        max_tokens: maxTokens + COMPLETION_THINKING_TOKENS,
         messages: [{ role: 'user', content: prompt }],
-        tools: [{
-          name: 'submit_result',
-          description: 'Submit the result',
-          input_schema: schema,
-        }],
-        tool_choice: { type: 'tool', name: 'submit_result' },
+        output_config: {
+          effort: 'low',
+          format: { type: 'json_schema', schema: { ...schema, additionalProperties: false } },
+        },
       }),
     });
 
@@ -221,10 +220,12 @@ async function completeWithAnthropic<T>(
     }
 
     const data = (await res.json()) as AnthropicResponse;
-    const toolUse = data.content?.find((b): b is AnthropicToolUseBlock => b.type === 'tool_use');
-    if (!toolUse?.input) return null;
+    if (data.stop_reason !== 'end_turn') {
+      console.warn(`Anthropic completion stopped early: ${data.stop_reason}`);
+      return null;
+    }
 
-    return toolUse.input as T;
+    return parseStructuredOutput<T>(data);
   } catch (e) {
     console.warn('Anthropic completion error:', e);
     return null;
@@ -248,6 +249,7 @@ interface DiffSchema {
     content: { type: 'string'; description: string };
   };
   required: ['title', 'content'];
+  additionalProperties: false;
 }
 
 const DIFF_SCHEMA: DiffSchema = {
@@ -262,7 +264,8 @@ const DIFF_SCHEMA: DiffSchema = {
       description: 'The full markdown content of the diff. Do not include a date line or # title heading — those are provided separately.'
     }
   },
-  required: ['title', 'content']
+  required: ['title', 'content'],
+  additionalProperties: false
 };
 
 /**
@@ -333,7 +336,7 @@ export async function synthesizeDiff(
 }
 
 /**
- * Anthropic synthesis using Claude Sonnet with tool_choice
+ * Anthropic synthesis with structured output
  */
 async function synthesizeWithAnthropic(
   apiKey: string,
@@ -341,7 +344,9 @@ async function synthesizeWithAnthropic(
   maxTokens: number,
   modelOverride?: string | null
 ): Promise<DiffResult> {
-  const model = modelOverride || 'claude-sonnet-4-6';
+  const model = modelOverride || getDefaultModel('anthropic', 'synthesis')!;
+  // Haiku has no server-side fallback model
+  const useFallback = !model.startsWith('claude-haiku');
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: {
@@ -349,18 +354,18 @@ async function synthesizeWithAnthropic(
       'x-api-key': apiKey,
       'anthropic-version': '2023-06-01',
       'anthropic-dangerous-direct-browser-access': 'true',
+      ...(useFallback && { 'anthropic-beta': ANTHROPIC_FALLBACK_BETA }),
     },
     body: JSON.stringify({
       model,
-      max_tokens: maxTokens,
+      max_tokens: maxTokens + SYNTHESIS_THINKING_TOKENS,
       system: prompt.system,
       messages: [{ role: 'user', content: prompt.user }],
-      tools: [{
-        name: 'submit_diff',
-        description: 'Submit the generated developer intelligence diff',
-        input_schema: DIFF_SCHEMA,
-      }],
-      tool_choice: { type: 'tool', name: 'submit_diff' },
+      output_config: {
+        effort: 'medium',
+        format: { type: 'json_schema', schema: DIFF_SCHEMA },
+      },
+      ...(useFallback && { fallbacks: 'default' }),
     }),
   });
 
@@ -372,19 +377,24 @@ async function synthesizeWithAnthropic(
   const result = (await res.json()) as AnthropicResponse;
 
   if (result.stop_reason === 'max_tokens') {
-    throw new Error('Response truncated: the diff exceeded the token limit. Try a shallower depth setting.');
+    throw new Error(TRUNCATED_MESSAGE);
   }
 
-  const toolUse = result.content?.find((b): b is AnthropicToolUseBlock => b.type === 'tool_use');
-  const input = toolUse?.input as { title?: string; content?: string } | undefined;
+  if (result.stop_reason === 'refusal') {
+    throw new Error('Claude declined to generate this diff. Try again, or switch synthesis model or provider.');
+  }
+  if (result.stop_reason === 'schema_enforcement_failed') {
+    throw new Error('Claude returned a malformed diff. Please try again.');
+  }
+
+  const input = parseStructuredOutput<{ title?: string; content?: string }>(result);
   if (!input?.content) {
     throw new Error('No content returned from Anthropic API');
   }
 
-  // Calculate cost based on model
   const usage = result.usage;
   const cost = usage
-    ? (usage.input_tokens * (model === 'claude-opus-4-7' ? 5 : 3) + usage.output_tokens * (model === 'claude-opus-4-7' ? 25 : 15)) / 1_000_000
+    ? calculateLLMCost(model, usage.input_tokens, usage.output_tokens)
     : undefined;
 
   return {
@@ -395,7 +405,7 @@ async function synthesizeWithAnthropic(
 }
 
 /**
- * DeepSeek synthesis using deepseek-v4-flash with plain text output
+ * DeepSeek synthesis with plain text output
  */
 async function synthesizeWithDeepSeek(
   apiKey: string,
@@ -403,7 +413,7 @@ async function synthesizeWithDeepSeek(
   maxTokens: number,
   modelOverride?: string | null
 ): Promise<DiffResult> {
-  const model = modelOverride || 'deepseek-v4-flash';
+  const model = modelOverride || getDefaultModel('deepseek', 'synthesis')!;
   const res = await fetch('https://api.deepseek.com/chat/completions', {
     method: 'POST',
     headers: {
@@ -412,7 +422,7 @@ async function synthesizeWithDeepSeek(
     },
     body: JSON.stringify({
       model,
-      max_tokens: maxTokens,
+      max_tokens: maxTokens + SYNTHESIS_THINKING_TOKENS,
       messages: [
         { role: 'system', content: prompt.system },
         { role: 'user', content: prompt.user }
@@ -431,7 +441,7 @@ async function synthesizeWithDeepSeek(
   };
 
   if (result.choices?.[0]?.finish_reason === 'length') {
-    throw new Error('Response truncated: the diff exceeded the token limit. Try a shallower depth setting.');
+    throw new Error(TRUNCATED_MESSAGE);
   }
 
   const content = result.choices?.[0]?.message?.content;
@@ -439,11 +449,9 @@ async function synthesizeWithDeepSeek(
     throw new Error('No content returned from DeepSeek API');
   }
 
-  // Calculate cost based on model
   const usage = result.usage;
-  const isPro = model === 'deepseek-v4-pro';
   const cost = usage
-    ? (usage.prompt_tokens * (isPro ? 1.74 : 0.14) + usage.completion_tokens * (isPro ? 3.48 : 0.28)) / 1_000_000
+    ? calculateLLMCost(model, usage.prompt_tokens, usage.completion_tokens)
     : undefined;
 
   const { title, content: stripped } = extractTitle(content);
@@ -451,7 +459,7 @@ async function synthesizeWithDeepSeek(
 }
 
 /**
- * Gemini synthesis using gemini-3.1-flash-lite with plain text output
+ * Gemini synthesis with plain text output
  */
 async function synthesizeWithGemini(
   apiKey: string,
@@ -459,8 +467,7 @@ async function synthesizeWithGemini(
   maxTokens: number,
   modelOverride?: string | null
 ): Promise<DiffResult> {
-  const model = modelOverride || 'gemini-3.1-flash-lite';
-  const thinkingBudget = 8192;
+  const model = modelOverride || getDefaultModel('gemini', 'synthesis')!;
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
     {
@@ -472,8 +479,8 @@ async function synthesizeWithGemini(
         },
         contents: [{ parts: [{ text: prompt.user }] }],
         generationConfig: {
-          maxOutputTokens: maxTokens + thinkingBudget,
-          thinkingConfig: { thinkingBudget: thinkingBudget },
+          maxOutputTokens: maxTokens + SYNTHESIS_THINKING_TOKENS,
+          thinkingConfig: { thinkingLevel: 'MEDIUM' },
         },
       }),
     }
@@ -487,26 +494,22 @@ async function synthesizeWithGemini(
     throw new Error(err.error?.message || `Gemini API error: ${res.status}`);
   }
 
-  const result = (await res.json()) as {
-    candidates?: { finishReason?: string; content?: { parts?: { text?: string }[] } }[];
-    usageMetadata?: { promptTokenCount: number; candidatesTokenCount: number };
-  };
+  const result = (await res.json()) as GeminiResponse;
 
   const finishReason = result.candidates?.[0]?.finishReason;
   if (finishReason === 'MAX_TOKENS') {
-    throw new Error('Response truncated: the diff exceeded the token limit. Try a shallower depth setting.');
+    throw new Error(TRUNCATED_MESSAGE);
   }
 
-  const content = result.candidates?.[0]?.content?.parts?.[0]?.text;
+  const content = geminiText(result);
   if (!content) {
     throw new Error('No content returned from Gemini API');
   }
 
-  // Calculate cost based on model
+  // Thinking is billed as output but reported separately
   const usage = result.usageMetadata;
   const cost = usage
-    ? (usage.promptTokenCount * (model === 'gemini-3-flash-preview' ? 0.50 : model === 'gemini-3.1-pro-preview' ? 2.00 : 0.25)
-     + usage.candidatesTokenCount * (model === 'gemini-3-flash-preview' ? 3.00 : model === 'gemini-3.1-pro-preview' ? 12.00 : 1.50)) / 1_000_000
+    ? calculateLLMCost(model, usage.promptTokenCount ?? 0, (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0))
     : undefined;
 
   const { title, content: stripped } = extractTitle(content);
@@ -514,7 +517,7 @@ async function synthesizeWithGemini(
 }
 
 /**
- * Perplexity synthesis using sonar-pro
+ * Perplexity synthesis via the Agent API, with plain text output
  */
 async function synthesizeWithPerplexity(
   apiKey: string,
@@ -522,8 +525,8 @@ async function synthesizeWithPerplexity(
   maxTokens: number,
   modelOverride?: string | null
 ): Promise<DiffResult> {
-  const model = modelOverride || 'sonar-pro';
-  const res = await fetch('https://api.perplexity.ai/chat/completions', {
+  const model = modelOverride || getDefaultModel('perplexity', 'synthesis')!;
+  const res = await fetch('https://api.perplexity.ai/v1/agent', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -531,11 +534,10 @@ async function synthesizeWithPerplexity(
     },
     body: JSON.stringify({
       model,
-      max_tokens: maxTokens,
-      messages: [
-        { role: 'system', content: prompt.system },
-        { role: 'user', content: prompt.user }
-      ],
+      instructions: prompt.system,
+      input: prompt.user,
+      max_output_tokens: maxTokens + SYNTHESIS_THINKING_TOKENS,
+      tools: [{ type: 'web_search' }],
     }),
   });
 
@@ -545,23 +547,31 @@ async function synthesizeWithPerplexity(
   }
 
   const result = (await res.json()) as {
-    choices?: { finish_reason?: string; message?: { content?: string } }[];
-    usage?: { prompt_tokens: number; completion_tokens: number };
+    status?: string;
+    incomplete_details?: { reason?: string } | null;
+    output?: { type: string; content?: { type: string; text?: string }[] }[];
+    usage?: { input_tokens: number; output_tokens: number; cost?: { total_cost?: number } };
   };
 
-  if (result.choices?.[0]?.finish_reason === 'length') {
-    throw new Error('Response truncated: the diff exceeded the token limit. Try a shallower depth setting.');
+  if (result.incomplete_details?.reason === 'max_output_tokens') {
+    throw new Error(TRUNCATED_MESSAGE);
+  }
+  if (result.status && result.status !== 'completed') {
+    throw new Error(`Perplexity response ${result.status}. Please try again.`);
   }
 
-  const content = result.choices?.[0]?.message?.content;
+  // One item per step; the answer is the last message
+  const content = result.output
+    ?.filter(o => o.type === 'message').at(-1)
+    ?.content?.filter(c => c.type === 'output_text').map(c => c.text ?? '').join('');
   if (!content) {
     throw new Error('No content returned from Perplexity API');
   }
 
-  // Calculate cost (Perplexity sonar-pro: $3/1M input, $15/1M output)
+  // Reported cost includes web search fees
   const usage = result.usage;
   const cost = usage
-    ? (usage.prompt_tokens * 3 + usage.completion_tokens * 15) / 1_000_000
+    ? usage.cost?.total_cost ?? calculateLLMCost(model, usage.input_tokens, usage.output_tokens)
     : undefined;
 
   const { title, content: stripped } = extractTitle(content);

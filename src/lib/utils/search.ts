@@ -1,5 +1,8 @@
 // Web search providers - Serper (Google) with fallback to Anthropic's tool
 
+import { getDefaultModel } from './providers';
+import { ANTHROPIC_FALLBACK_BETA } from './anthropic';
+
 export interface WebSearchResult {
   title: string;
   url: string;
@@ -142,10 +145,13 @@ export async function searchWithAnthropic(
         'x-api-key': apiKey,
         'anthropic-version': '2023-06-01',
         'anthropic-dangerous-direct-browser-access': 'true',
+        'anthropic-beta': ANTHROPIC_FALLBACK_BETA,
       },
       body: JSON.stringify({
-        model: 'claude-sonnet-4-6',
-        max_tokens: 2048,
+        model: getDefaultModel('anthropic', 'search'),
+        max_tokens: 8192, // includes thinking, which can't be turned off
+        output_config: { effort: 'low' },
+        fallbacks: 'default',
         tools: [{
           type: 'web_search_20250305',
           name: 'web_search',
@@ -221,41 +227,28 @@ interface ApiKeys {
 }
 
 /**
- * Search using Perplexity API (sonar model with built-in web search)
+ * Search using Perplexity's Search API (raw ranked results, no LLM)
  */
-async function searchWithPerplexity(
+export async function searchWithPerplexity(
   apiKey: string,
   profile: ProfileForSearch,
   windowDays: number
 ): Promise<WebSearchResult[]> {
-  const technologies = [
-    ...(profile.languages || []),
-    ...(profile.frameworks || []),
-    ...(profile.tools || []),
-  ].join(', ');
-  const topics = (profile.topics || []).join(', ');
-
-  if (!technologies && !topics) return [];
+  const queries = buildSearchQueries(profile).slice(0, 5); // API limit
+  if (queries.length === 0) return [];
 
   try {
-    const res = await fetch('https://api.perplexity.ai/chat/completions', {
+    const res = await fetch('https://api.perplexity.ai/search', {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'sonar',
-        messages: [{
-          role: 'user',
-          content: `Find recent developer news from the past ${windowDays} days about:
-- Technologies: ${technologies || 'general programming'}
-- Topics: ${topics || 'general tech'}
-
-List 5-10 items. For each, output exactly:
-ITEM: "Title" | URL | Brief description`
-        }],
-        max_tokens: 1024,
+        query: queries,
+        max_results: 20, // combined across all queries
+        max_tokens_per_page: 200,
+        search_recency_filter: windowDays <= 1 ? 'day' : windowDays <= 7 ? 'week' : 'month',
       }),
     });
 
@@ -264,19 +257,13 @@ ITEM: "Title" | URL | Brief description`
       return [];
     }
 
-    const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-    const content = data.choices?.[0]?.message?.content || '';
+    const data = (await res.json()) as { results?: WebSearchResult[] };
+    const seen = new Set<string>();
     const results: WebSearchResult[] = [];
-
-    for (const line of content.split('\n')) {
-      const match = line.match(/^ITEM:\s*"([^"]+)"\s*\|\s*(https?:\/\/[^\s|]+)\s*\|\s*(.+)$/i);
-      if (match) {
-        results.push({
-          title: match[1].trim(),
-          url: match[2].trim(),
-          snippet: match[3].trim(),
-        });
-      }
+    for (const { title, url, snippet } of data.results || []) {
+      if (seen.has(url)) continue;
+      seen.add(url);
+      results.push({ title, url, snippet: snippet.replace(/\s+/g, ' ').trim() });
     }
 
     console.log(`Perplexity search found ${results.length} items`);
@@ -325,7 +312,7 @@ export async function searchWeb(
     }
   }
 
-  // Try Perplexity (mid-tier, has built-in synthesis)
+  // Try Perplexity (mid-tier)
   if (keys.perplexity) {
     return searchWithPerplexity(keys.perplexity, profile, windowDays);
   }

@@ -28,6 +28,7 @@
 		STEPS,
 		getModelsForStep,
 		getDefaultModel,
+		upgradeModelId,
 		type ProviderStep,
 		type ProviderModelOption,
 	} from "$lib/utils/providers";
@@ -82,11 +83,12 @@
 			curation: null as string | null,
 			synthesis: null as string | null,
 		},
-		modelSelections: (pageData as any).modelSelections ?? {
-			search: null as string | null,
-			curation: null as string | null,
-			synthesis: null as string | null,
-		},
+		modelSelections: Object.fromEntries(
+			STEPS.map(({ id }) => {
+				const saved = (pageData as any).modelSelections?.[id];
+				return [id, saved ? upgradeModelId(saved) : null];
+			}),
+		) as Record<ProviderStep, string | null>,
 	}))();
 
 	const isEditing = _init.isEditing;

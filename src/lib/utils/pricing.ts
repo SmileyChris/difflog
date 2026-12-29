@@ -6,33 +6,32 @@
 import { resolveModel } from './providers';
 import type { ProviderStep } from './providers';
 
-// Model pricing (USD per 1M tokens). Deprecated entries retained so legacy
-// profiles continue to get accurate estimates until users opt to update.
+// Model pricing (USD per 1M tokens). Deprecated entries retained so profiles
+// still using them get accurate estimates.
 const MODEL_PRICING: Record<string, { inputPer1M: number; outputPer1M: number }> = {
   // Anthropic
-  'claude-haiku-4-5':     { inputPer1M: 1,   outputPer1M: 5 },
-  'claude-sonnet-4-6':    { inputPer1M: 3,   outputPer1M: 15 },
-  'claude-sonnet-4-5':    { inputPer1M: 3,   outputPer1M: 15 },   // legacy
-  'claude-opus-4-7':      { inputPer1M: 5,   outputPer1M: 25 },
-  // DeepSeek
-  'deepseek-v4-flash':    { inputPer1M: 0.14, outputPer1M: 0.28 },
-  'deepseek-v4-pro':      { inputPer1M: 1.74, outputPer1M: 3.48 },  // undiscounted
-  'deepseek-chat':        { inputPer1M: 0.14, outputPer1M: 0.28 },  // legacy
+  'claude-haiku-5-5':     { inputPer1M: 0.10, outputPer1M: 0.50 },  // prompts up to 100K tokens
+  'claude-sonnet-5-6':    { inputPer1M: 2,    outputPer1M: 10 },
+  'claude-opus-5-6':      { inputPer1M: 4,    outputPer1M: 20 },
+  // DeepSeek (weekday peak rates; off-peak is half)
+  'deepseek-flash':       { inputPer1M: 0.30, outputPer1M: 1.20 },
+  'deepseek-v4-pro':      { inputPer1M: 1.32, outputPer1M: 3.96 },
   // Gemini
-  'gemini-3.1-flash-lite': { inputPer1M: 0.25, outputPer1M: 1.50 },
-  'gemini-3-flash':        { inputPer1M: 0.50, outputPer1M: 3.00 },
-  'gemini-3.1-pro':        { inputPer1M: 2.00, outputPer1M: 12.00 },
-  'gemini-2.5-flash':      { inputPer1M: 0.15, outputPer1M: 0.60 },  // legacy
-  // Perplexity
-  'sonar':                { inputPer1M: 1,   outputPer1M: 5 },
-  'sonar-pro':            { inputPer1M: 3,   outputPer1M: 15 },
-  'sonar-reasoning-pro':  { inputPer1M: 3,   outputPer1M: 15 },
+  'gemini-3.5-flash-lite':  { inputPer1M: 0.30, outputPer1M: 2.50 },
+  'gemini-helium':          { inputPer1M: 1.50, outputPer1M: 7.50 },
+  'gemini-4-carbon':        { inputPer1M: 4.00, outputPer1M: 20.00 },
+  'gemini-3.1-flash-lite':  { inputPer1M: 0.25, outputPer1M: 1.50 },   // legacy
+  'gemini-3-flash-preview': { inputPer1M: 0.50, outputPer1M: 3.00 },   // legacy
+  'gemini-3.1-pro-preview': { inputPer1M: 2.00, outputPer1M: 12.00 },  // legacy
+  // Perplexity Agent API
+  'perplexity/sonar':     { inputPer1M: 0.25, outputPer1M: 2.50 },
+  'perplexity/glm-5.3':   { inputPer1M: 1.40, outputPer1M: 4.40 },
 };
 
 // Provider search pricing
 const SEARCH_PRICING: Record<string, { perRequest: number }> = {
   serper:     { perRequest: 0.001 },  // $1/1k (2500 free)
-  perplexity: { perRequest: 0.005 },  // ~$5/1k
+  perplexity: { perRequest: 0.005 },  // Search API, $5/1k
   anthropic:  { perRequest: 0.01 },   // Via Sonnet web_search tool
 };
 

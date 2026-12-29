@@ -10,13 +10,15 @@ diff·log uses a multi-step AI pipeline to generate personalized diffs. Each ste
 
 | Provider | Search | Curation | Synthesis | Default model(s) |
 |----------|:------:|:--------:|:---------:|------------------|
-| **Anthropic** | ✓ | ✓ | ✓ | Haiku 4.5 (curation), Sonnet 4.6 (search + synthesis); Opus 4.7 selectable for synthesis |
+| **Anthropic** | ✓ | ✓ | ✓ | Haiku 5.5 (curation), Sonnet 5.6 (search + synthesis); Haiku 5.5 and Opus 5.6 selectable for synthesis |
 | **Serper** | ✓ | | | Google News API |
-| **Perplexity** | ✓ | | ✓ | Sonar (search), Sonar Pro (synthesis); Sonar Reasoning Pro selectable |
-| **DeepSeek** | | ✓ | ✓ | V4 Flash (default); V4 Pro selectable for synthesis |
-| **Gemini** | | ✓ | ✓ | 3.1 Flash Lite (default); 3 Flash and 3.1 Pro selectable |
+| **Perplexity** | ✓ | | ✓ | Search API (search), Sonar via the Agent API (synthesis); GLM 5.3 selectable |
+| **DeepSeek** | | ✓ | ✓ | V4.1 Flash (default); V4 Pro selectable for synthesis |
+| **Gemini** | | ✓ | ✓ | 3.5 Flash Lite (default); Helium and 4 Carbon selectable for synthesis |
 
 Users configure API keys for one or more providers, then assign a provider to each pipeline step. Curation and synthesis require a provider; search is optional. Per-step models can be picked from the provider's API key modal; defaults are marked in `src/lib/utils/providers.ts`.
+
+**Superseded models**: `MODEL_SUCCESSORS` in `providers.ts` moves saved picks to a newer model when the old one is retired or the new one costs less. Models that still work but have a pricier successor stay registered as `deprecated`: hidden from new selections, kept for profiles already using them.
 
 ## Overview
 
@@ -98,8 +100,8 @@ The search provider finds recent news relevant to the user's profile.
 | Provider | Method | Notes |
 |----------|--------|-------|
 | **Serper** | Google News API queries | Cheapest (~$0.001/request). Builds targeted queries from profile. Time window mapped to `qdr:d/w/m` based on intelligence window. |
-| **Perplexity** | Sonar model with built-in search | Mid-tier. Has native web search capability. |
-| **Anthropic** | Sonnet 4.6 with `web_search` tool | Most expensive. Uses Claude's web search tool (max 5 searches). |
+| **Perplexity** | Search API (`/search`) | Mid-tier ($5/1k requests). Returns ranked results directly, no LLM involved. |
+| **Anthropic** | Sonnet 5.6 with `web_search` tool | Most expensive. Uses Claude's web search tool (max 5 searches). |
 
 **Process** (`searchWeb()` in `src/lib/utils/search.ts`):
 
@@ -116,12 +118,14 @@ The main generation combines all sources into a single prompt for the selected s
 
 | Provider | Default model | Cost (per 1M tokens) |
 |----------|---------------|---------------------|
-| **DeepSeek** | `deepseek-v4-flash` | $0.14 input / $0.28 output (V4 Flash); V4 Pro priced separately |
-| **Gemini** | `gemini-3.1-flash-lite` | $0.25 input / $1.50 output |
-| **Anthropic** | `claude-sonnet-4-6` | $3 input / $15 output (Opus 4.7 is higher; see `llm.ts`) |
-| **Perplexity** | `sonar-pro` | $3 input / $15 output |
+| **DeepSeek** | `deepseek-flash` | $0.30 input / $1.20 output at weekday peak, half that off-peak |
+| **Gemini** | `gemini-3.5-flash-lite` | $0.30 input / $2.50 output |
+| **Anthropic** | `claude-sonnet-5-6` | $2 input / $10 output |
+| **Perplexity** | `perplexity/sonar` | $0.25 input / $2.50 output, plus web search fees |
 
-Anthropic synthesis uses structured output via `tool_choice` (`submit_diff` tool, `llm.ts:359`). The generic JSON helper `completeJson` uses a separate `submit_result` tool for non-synthesis structured calls (curation, source resolution, TLDR). Other providers use plain text output with system instructions and a title extracted from the first `##` heading.
+Prices for every model live in `src/lib/utils/pricing.ts`.
+
+Anthropic calls use structured outputs (`output_config.format`), both for synthesis and for the generic JSON helper `completeJson` (curation, source resolution, TLDR). Sonnet and Opus requests also set `fallbacks: "default"`, so a request declined by a safety classifier is retried on another model. Current models think before answering and that counts toward the output cap, so `llm.ts` adds headroom on top of the depth limit. Other providers use plain text output with system instructions and a title extracted from the first `##` heading.
 
 **Prompt structure** (`buildPrompt()` in `src/lib/utils/prompt.ts`) — split between system and user messages:
 
@@ -187,7 +191,7 @@ Costs vary significantly by provider selection. Estimated costs per diff at stan
 
 | Configuration | Search | Curation | Synthesis | Total |
 |--------------|--------|----------|-----------|-------|
-| **Budget** (Serper + DeepSeek) | ~$0.005 | ~$0.0001 | ~$0.001 | **~$0.006** |
-| **Mid-range** (Serper + Gemini) | ~$0.005 | ~$0.0001 | ~$0.002 | **~$0.007** |
-| **Anthropic-only** | ~$0.01-0.02 | ~$0.002 | ~$0.03-0.05 | **~$0.05** |
-| **No search** (DeepSeek) | — | ~$0.0001 | ~$0.001 | **~$0.001** |
+| **Budget** (Serper + DeepSeek) | ~$0.005 | ~$0.0003 | ~$0.003-0.01 | **~$0.01-0.02** |
+| **Mid-range** (Serper + Gemini) | ~$0.005 | ~$0.0004 | ~$0.006-0.02 | **~$0.01-0.03** |
+| **Anthropic-only** | ~$0.05 | ~$0.0001 | ~$0.02-0.09 | **~$0.07-0.14** |
+| **No search** (DeepSeek) | — | ~$0.0003 | ~$0.003-0.01 | **~$0.003-0.01** |

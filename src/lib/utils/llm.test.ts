@@ -1,0 +1,129 @@
+import { afterEach, describe, expect, mock, test } from 'bun:test';
+import { completeJson, synthesizeDiff } from './llm';
+import { getModelPricing } from './pricing';
+import { PROVIDER_LIST, getDefaultModel, resolveModel } from './providers';
+import { searchWithPerplexity } from './search';
+
+const originalFetch = globalThis.fetch;
+afterEach(() => { globalThis.fetch = originalFetch; });
+
+function mockFetch(response: unknown) {
+  const calls: { url: string; headers: Record<string, string>; body: any }[] = [];
+  globalThis.fetch = mock((url: string, init: any) => {
+    calls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+    return Promise.resolve({ ok: true, json: () => Promise.resolve(response) });
+  }) as any;
+  return calls;
+}
+
+const prompt = { system: 'sys', user: 'usr' } as any;
+const diffJson = JSON.stringify({ title: 'T', content: 'C' });
+
+describe('model registry', () => {
+  test('every model has pricing and each step one default', () => {
+    for (const provider of PROVIDER_LIST) {
+      for (const models of Object.values(provider.models ?? {})) {
+        expect(models!.filter(m => m.isDefault)).toHaveLength(1);
+        for (const m of models!) expect(getModelPricing(m.id), m.id).not.toBeNull();
+      }
+    }
+  });
+
+  test('superseded picks move to a registered successor in the same tier', () => {
+    expect(resolveModel('anthropic', 'synthesis', { synthesis: 'claude-opus-4-7' })).toBe('claude-opus-5-6');
+    expect(resolveModel('anthropic', 'curation', { curation: 'claude-haiku-4-5' })).toBe('claude-haiku-5-5');
+    expect(resolveModel('deepseek', 'synthesis', { synthesis: 'deepseek-v4-flash' })).toBe('deepseek-flash');
+    expect(resolveModel('perplexity', 'synthesis', { synthesis: 'sonar-reasoning-pro' })).toBe('perplexity/sonar');
+  });
+
+  test('cheaper legacy picks are kept, unknown ones use the default', () => {
+    expect(resolveModel('gemini', 'synthesis', { synthesis: 'gemini-3-flash-preview' })).toBe('gemini-3-flash-preview');
+    expect(resolveModel('gemini', 'synthesis', { synthesis: 'nope' })).toBe(getDefaultModel('gemini', 'synthesis'));
+  });
+});
+
+describe('Anthropic', () => {
+  test('synthesis uses structured output, never forced tool_choice', async () => {
+    const calls = mockFetch({
+      stop_reason: 'end_turn',
+      content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: diffJson }],
+      usage: { input_tokens: 1_000_000, output_tokens: 1_000_000 },
+    });
+    const result = await synthesizeDiff({ anthropic: 'k' }, 'anthropic', prompt, 8192, 'claude-opus-5-6');
+    expect(result).toEqual({ title: 'T', content: 'C', cost: 24 });
+    const { body, headers } = calls[0];
+    expect(body.tool_choice).toBeUndefined();
+    expect(body.output_config.format.type).toBe('json_schema');
+    expect(body.max_tokens).toBeGreaterThan(8192);
+    expect(body.fallbacks).toBe('default');
+    expect(headers['anthropic-beta']).toBeDefined();
+  });
+
+  test('Haiku synthesis sends no fallbacks', async () => {
+    const calls = mockFetch({ stop_reason: 'end_turn', content: [{ type: 'text', text: diffJson }] });
+    await synthesizeDiff({ anthropic: 'k' }, 'anthropic', prompt, 8192, 'claude-haiku-5-5');
+    expect(calls[0].body.fallbacks).toBeUndefined();
+    expect(calls[0].headers['anthropic-beta']).toBeUndefined();
+  });
+
+  test.each(['refusal', 'schema_enforcement_failed', 'max_tokens'])('synthesis rejects on %s', async (stop_reason: string) => {
+    mockFetch({ stop_reason, content: [{ type: 'text', text: '{"title": "par' }] });
+    expect(synthesizeDiff({ anthropic: 'k' }, 'anthropic', prompt)).rejects.toThrow(/declined|malformed|truncated/);
+  });
+
+  test('completion returns null when stopped early', async () => {
+    mockFetch({ stop_reason: 'max_tokens', content: [{ type: 'text', text: '{}' }] });
+    expect(await completeJson({ anthropic: 'k' }, 'p', { type: 'object', properties: {} })).toBeNull();
+  });
+});
+
+test('DeepSeek curation turns thinking off', async () => {
+  const calls = mockFetch({ choices: [{ message: { content: '{"a":1}' } }] });
+  expect(await completeJson<any>({ deepseek: 'k' }, 'p', { type: 'object', properties: {} })).toEqual({ a: 1 });
+  expect(calls[0].body).toMatchObject({ model: 'deepseek-flash', thinking: { type: 'disabled' } });
+});
+
+test('Gemini uses thinkingLevel, skips thought parts and bills thinking', async () => {
+  const calls = mockFetch({
+    candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'hmm', thought: true }, { text: '# T\n\nBody' }] } }],
+    usageMetadata: { promptTokenCount: 0, candidatesTokenCount: 500_000, thoughtsTokenCount: 500_000 },
+  });
+  const result = await synthesizeDiff({ gemini: 'k' }, 'gemini', prompt);
+  expect(result).toEqual({ title: 'T', content: 'Body', cost: 2.5 });
+  expect(calls[0].body.generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'MEDIUM' });
+});
+
+describe('Perplexity', () => {
+  test('synthesis uses the Agent API and its reported cost', async () => {
+    const calls = mockFetch({
+      status: 'completed',
+      output: [
+        { type: 'search_results', results: [] },
+        { type: 'message', content: [{ type: 'output_text', text: '# T\n\nBody' }] },
+      ],
+      usage: { input_tokens: 1, output_tokens: 1, cost: { total_cost: 0.02 } },
+    });
+    const result = await synthesizeDiff({ perplexity: 'k' }, 'perplexity', prompt);
+    expect(result).toEqual({ title: 'T', content: 'Body', cost: 0.02 });
+    expect(calls[0].url).toBe('https://api.perplexity.ai/v1/agent');
+    expect(calls[0].body).toMatchObject({ model: 'perplexity/sonar', instructions: 'sys', input: 'usr' });
+  });
+
+  test('synthesis rejects a truncated response', async () => {
+    mockFetch({ status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [] });
+    expect(synthesizeDiff({ perplexity: 'k' }, 'perplexity', prompt)).rejects.toThrow('truncated');
+  });
+
+  test('search dedupes results and caps queries at five', async () => {
+    const calls = mockFetch({ results: [
+      { title: 'A', url: 'https://a', snippet: 'one\n\ntwo' },
+      { title: 'A again', url: 'https://a', snippet: 'dup' },
+    ] });
+    const results = await searchWithPerplexity('k', {
+      languages: ['Rust', 'Go', 'Zig'], topics: ['AI', 'Security'],
+    }, 7);
+    expect(results).toEqual([{ title: 'A', url: 'https://a', snippet: 'one two' }]);
+    expect(calls[0].body.query).toHaveLength(5);
+    expect(calls[0].body.search_recency_filter).toBe('week');
+  });
+});
