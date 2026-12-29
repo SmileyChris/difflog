@@ -24,6 +24,7 @@
 	}: Props = $props();
 
 	let dialogEl: HTMLDialogElement;
+	const titleId = $props.id();
 
 	export function open() {
 		dialogEl?.showModal();
@@ -47,6 +48,7 @@
 
 <dialog
 	bind:this={dialogEl}
+	aria-labelledby={titleId}
 	class={size !== 'default' ? size : ''}
 	class:dark
 	onclick={handleDialogClick}
@@ -54,7 +56,7 @@
 >
 	<header>
 		<div>
-			<h2 class="unlock-title">{title}</h2>
+			<h2 class="unlock-title" id={titleId}>{title}</h2>
 			{#if subtitle}
 				<p class="unlock-subtitle">{subtitle}</p>
 			{/if}
@@ -64,7 +66,7 @@
 	<div class="dialog-body padded">
 		{@render children()}
 		{#if error}
-			<div class="unlock-error">{error}</div>
+			<div class="unlock-error" role="alert">{error}</div>
 		{/if}
 	</div>
 	{#if footer}

@@ -24,6 +24,7 @@
 	class:icon-btn-subtle={variant === 'subtle'}
 	class:icon-btn-sm={size === 'sm'}
 	{title}
+	aria-label={title}
 	{disabled}
 	{onclick}
 >

@@ -63,6 +63,22 @@
 		}
 	}
 
+	// One listener for the whole diff, so re-rendering can't add duplicates
+	function handleContentClick(e: MouseEvent) {
+		handleSummaryClick(e);
+		if (!hideBookmarks && isDiffPublic(diff.id)) handlePublicParagraphClick(e);
+	}
+
+	/** In a public diff, clicking a paragraph that can be starred copies its link */
+	function handlePublicParagraphClick(e: MouseEvent) {
+		const target = e.target as HTMLElement;
+		const paragraph = target.closest('[data-p]');
+		if (!paragraph?.querySelector('a')) return;
+		if (target.closest('a, button, .tldr-summary')) return;
+		if (window.getSelection()?.toString()) return;
+		copyParagraphLink(e, parseInt(paragraph.getAttribute('data-p') || '0', 10));
+	}
+
 	function handleSummaryClick(e: MouseEvent) {
 		const summary = (e.target as HTMLElement).closest('summary.md-h2');
 		if (!summary) return;
@@ -126,8 +142,6 @@
 		// Subscribe to stars changes
 		void stars;
 
-		const isPublic = isDiffPublic(diff.id);
-
 		// Clean up existing buttons and handlers
 		contentElement.querySelectorAll('.bookmark-btn').forEach((btn) => btn.remove());
 		contentElement.querySelectorAll('.copy-toast').forEach((t) => t.remove());
@@ -142,6 +156,7 @@
 			const btn = document.createElement('button');
 			btn.className = `bookmark-btn${starred ? ' bookmark-btn-existing' : ''}`;
 			btn.title = starred ? 'Remove star' : 'Star this';
+			btn.setAttribute('aria-label', btn.title);
 			btn.addEventListener('click', (e) => {
 				e.preventDefault();
 				e.stopPropagation();
@@ -149,16 +164,6 @@
 			});
 
 			el.appendChild(btn);
-
-			// For public diffs, clicking the paragraph copies the share link
-			if (isPublic) {
-				el.addEventListener('click', ((e: MouseEvent) => {
-					const target = e.target as HTMLElement;
-					if (target.closest('a') || target.closest('.bookmark-btn')) return;
-					if (window.getSelection()?.toString()) return;
-					copyParagraphLink(e, pIndex);
-				}) as EventListener);
-			}
 		});
 
 		// Restore focus after buttons are recreated (e.g. after toggle)
@@ -235,6 +240,7 @@
 		trashBtn.className = 'tldr-trash';
 		trashBtn.textContent = '\uD83D\uDDD1\uFE0F';
 		trashBtn.title = 'Delete summary';
+		trashBtn.setAttribute('aria-label', trashBtn.title);
 		trashBtn.addEventListener('click', (e) => {
 			e.preventDefault();
 			e.stopPropagation();
@@ -331,6 +337,7 @@
 			const btn = document.createElement('button');
 			btn.className = 'copy-link-btn';
 			btn.title = 'Copy link to paragraph';
+			btn.setAttribute('aria-label', btn.title);
 			btn.addEventListener('click', (e) => {
 				e.preventDefault();
 				e.stopPropagation();
@@ -352,7 +359,7 @@
 	{/if}
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="diff-content" bind:this={contentElement} onclick={handleSummaryClick}>
+	<div class="diff-content" bind:this={contentElement} onclick={handleContentClick}>
 		{@html html}
 	</div>
 </div>

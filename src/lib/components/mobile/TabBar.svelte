@@ -69,8 +69,9 @@
 	<button
 		class="mobile-tab"
 		class:mobile-tab-active={activeTab === 'current'}
+		aria-current={activeTab === 'current' ? 'page' : undefined}
 		onclick={() => handleTab('current')}
-		aria-label="Current diff"
+		aria-label={diffAgeLabel ? `Current diff: ${diffAgeLabel}` : hasDiffs ? 'Current diff' : 'Generate'}
 	>
 		<span class="mobile-tab-icon" class:mobile-tab-diamond-spin={generating.value}>&#9670;</span>
 		{#if diffAgeLabel}
@@ -83,8 +84,9 @@
 	<button
 		class="mobile-tab"
 		class:mobile-tab-active={activeTab === 'history'}
+		aria-current={activeTab === 'history' ? 'page' : undefined}
 		onclick={() => handleTab('history')}
-		aria-label="History"
+		aria-label="Archive"
 	>
 		<span class="mobile-tab-icon mobile-tab-multi-diamond">&#9670;</span>
 		<span class="mobile-tab-label">Archive</span>
@@ -94,6 +96,7 @@
 		<button
 			class="mobile-tab"
 			class:mobile-tab-active={activeTab === 'stars'}
+		aria-current={activeTab === 'stars' ? 'page' : undefined}
 			onclick={() => handleTab('stars')}
 			aria-label="Stars"
 		>
@@ -105,8 +108,9 @@
 	<button
 		class="mobile-tab"
 		class:mobile-tab-active={activeTab === 'account'}
+		aria-current={activeTab === 'account' ? 'page' : undefined}
 		onclick={() => handleTab('account')}
-		aria-label="Account"
+		aria-label="Account: {profile.name}"
 	>
 		<span class="mobile-tab-icon">{#if isSynced}<span class="mobile-tab-cloud">☁</span>{:else}<svg class="mobile-tab-person" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="11" r="4" /><path d="M4 22c0-4.4 3.6-8 8-8s8 3.6 8 8" /></svg>{/if}</span>
 		<span class="mobile-tab-label">{profile?.name || 'Account'}</span>

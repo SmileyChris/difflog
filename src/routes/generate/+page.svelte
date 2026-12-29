@@ -17,6 +17,7 @@
 	import {
 		DEPTHS,
 		SCAN_MESSAGES,
+		parseDepth,
 		type GenerationDepth,
 	} from "$lib/utils/constants";
 	import { daysSince } from "$lib/utils/time.svelte";
@@ -288,23 +289,22 @@
 			{:else}
 				<p class="gen-body-text">Generate a personalized diff of what's changed in your dev ecosystem.</p>
 			{/if}
-			{#if !isMobile.value}
-				<div class="gen-depth-options">
-					<div class="gen-depth-row">
-						<span class="gen-depth-label">Depth</span>
-						{#each DEPTHS as d, i}
-							{#if i > 0}<span class="gen-depth-dot">&middot;</span>{/if}
-							<button
-								class="gen-depth-btn"
-								class:gen-depth-active={(selectedDepthOverride || getProfile()?.depth || 'standard') === d.id}
-								onclick={() => { selectedDepthOverride = d.id; }}
-							>
-								{d.label}
-							</button>
-						{/each}
-					</div>
+			<div class="gen-depth-options">
+				<div class="gen-depth-row" role="group" aria-label="Depth">
+					<span class="gen-depth-label">Depth</span>
+					{#each DEPTHS as d, i}
+						{#if i > 0}<span class="gen-depth-dot">&middot;</span>{/if}
+						<button
+							class="gen-depth-btn"
+							class:gen-depth-active={(selectedDepthOverride || parseDepth(getProfile()?.depth)) === d.id}
+							aria-pressed={(selectedDepthOverride || parseDepth(getProfile()?.depth)) === d.id}
+							onclick={() => { selectedDepthOverride = d.id; }}
+						>
+							{d.label}
+						</button>
+					{/each}
 				</div>
-			{/if}
+			</div>
 		{/if}
 		<button class="btn-primary btn-branded" onclick={handleGenerate}>
 			{buttonLabel}
@@ -505,7 +505,7 @@
 		color: var(--text-hint);
 		background: none;
 		border: none;
-		padding: 0;
+		padding: 0.4rem 0.1rem;
 		cursor: pointer;
 	}
 

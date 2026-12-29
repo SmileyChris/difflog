@@ -26,7 +26,7 @@
 <header class="mobile-header">
 	<a href="/about" class="mobile-header-wordmark">diff<span class="mobile-header-diamond">&#9670;</span>log</a>
 	{#if profile}
-		<button class="mobile-header-profile" onclick={() => switcherOpen = !switcherOpen}>
+		<button class="mobile-header-profile" aria-label="Profile: {profile.name}" aria-expanded={switcherOpen} onclick={() => switcherOpen = !switcherOpen}>
 			<span class="mobile-header-name">{profile.name}</span>
 			<span
 				class="mobile-header-chevron"

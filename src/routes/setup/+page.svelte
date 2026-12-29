@@ -5,13 +5,14 @@
 	import { ImportProfileModal, ShareProfileModal, ShareInfoModal } from "../profiles/modals";
 	import { createProfile } from "$lib/stores/operations.svelte";
 	import { profiles, activeProfileId, getProfile, isDemoProfile } from "$lib/stores/profiles.svelte";
-	import { SiteFooter, ChipSelector, InputField } from "$lib/components";
+	import { SiteFooter, ChipSelector, InputField, ModalDialog } from "$lib/components";
 	import {
 		DEPTHS,
 		LANGUAGES,
 		FRAMEWORKS,
 		TOOLS,
 		TOPICS,
+		type GenerationDepth,
 	} from "$lib/utils/constants";
 	import { showImportModal } from '$lib/stores/ui.svelte';
 	import {
@@ -63,10 +64,15 @@
 			frameworks: [] as string[],
 			tools: [] as string[],
 			topics: [] as string[],
-			depth: "standard",
+			depth: "standard" as GenerationDepth,
 			customFocus: "",
 		},
-		customItems: pageData.customItems ?? {},
+		customItems: pageData.customItems ?? {
+			languages: [],
+			frameworks: [],
+			tools: [],
+			topics: [],
+		},
 		providerStates:
 			pageData.providerStates ??
 			Object.fromEntries(
@@ -360,8 +366,20 @@
 		modelHover = { search: null, curation: null, synthesis: null };
 	}
 
+	let keyInput = $state<HTMLInputElement>();
+	let keyDialog = $state<{ open: () => void; close: () => void }>();
+
+	$effect(() => {
+		if (!keyDialog) return;
+		keyDialog.open();
+		keyInput?.focus();
+	});
+
 	function closeKeyModal() {
+		const dialog = keyDialog;
 		editingProvider = null;
+		// Closing the dialog puts focus back on the button that opened it
+		dialog?.close();
 		originalEditingKey = "";
 	}
 
@@ -549,6 +567,50 @@
 		}
 	}
 </script>
+
+{#snippet providerRow(id: string)}
+	{@const name = PROVIDERS[id].name}
+	{@const connected = providers[id].status === "valid"}
+	<tr class:provider-row-active={connected}>
+		<th scope="row" class="provider-name">
+			<span>{name}</span>
+			{#if connected}
+				<span class="provider-check" aria-label="connected">&#10003;</span>
+			{/if}
+		</th>
+		{#if hasValidOtherProvider || showOtherProviders}
+			{#each STEPS as s}
+				{@const cell = getCellState(id, s.id)}
+				<td class="step-cell">
+					{#if cell === "unsupported"}
+						<span class="cell-none" aria-label="{name} can't be used for {s.label}">&mdash;</span>
+					{:else}
+						<button
+							type="button"
+							class="cell-btn cell-{cell}"
+							aria-label="Use {name} for {s.label}"
+							aria-pressed={cell === "selected"}
+							disabled={cell === "unavailable"}
+							onclick={() => toggleSelection(id, s.id)}
+						>{#if cell === "selected"}&#9679;{:else}&#9675;{/if}</button>
+					{/if}
+				</td>
+			{/each}
+		{/if}
+		<td class="key-cell">
+			<button
+				type="button"
+				class="btn-key"
+				class:btn-key-edit={connected}
+				class:btn-key-add={!connected}
+				aria-label="{connected ? 'Edit' : 'Add'} {name} API key"
+				onclick={() => openKeyModal(id)}
+			>
+				{connected ? "Edit" : "Add"}
+			</button>
+		</td>
+	</tr>
+{/snippet}
 
 {#snippet eyeIcon(visible: boolean)}
 	{#if visible}
@@ -743,92 +805,33 @@
 						</tr>
 					</thead>
 					<tbody>
-						<!-- Anthropic (always visible) -->
-						<tr
-							class:provider-row-active={providers.anthropic
-								.status === "valid"}
-						>
-							<td class="provider-name">
-								<span>Anthropic</span>
-								{#if providers.anthropic.status === "valid"}
-									<span class="provider-check">&#10003;</span>
-								{/if}
-							</td>
-							{#if hasValidOtherProvider || showOtherProviders}
-								{#each STEPS as s}
-									<td
-										class="step-cell"
-										class:cell-selected={getCellState(
-											"anthropic",
-											s.id,
-										) === "selected"}
-										class:cell-available={getCellState(
-											"anthropic",
-											s.id,
-										) === "available"}
-										class:cell-unavailable={getCellState(
-											"anthropic",
-											s.id,
-										) === "unavailable"}
-										onclick={() =>
-											toggleSelection("anthropic", s.id)}
-									>
-										{#if getCellState("anthropic", s.id) === "selected"}
-											<span class="cell-icon"
-												>&#9679;</span
-											>
-										{:else if getCellState("anthropic", s.id) === "available"}
-											<span class="cell-icon"
-												>&#9675;</span
-											>
-										{:else}
-											<span
-												class="cell-icon cell-icon-dim"
-												>&#9675;</span
-											>
-										{/if}
-									</td>
-								{/each}
-							{/if}
-							<td class="key-cell">
-								<button
-									class="btn-key"
-									class:btn-key-edit={providers.anthropic
-										.status === "valid"}
-									class:btn-key-add={providers.anthropic
-										.status !== "valid"}
-									onclick={() => openKeyModal("anthropic")}
-								>
-									{providers.anthropic.status === "valid"
-										? "Edit"
-										: "Add"}
-								</button>
-							</td>
-						</tr>
+						<!-- Always visible -->
+						{@render providerRow("anthropic")}
 
 						<!-- Other providers toggle -->
 						{#if !hasValidOtherProvider}
-							<tr
-								class="provider-row-toggle"
-								onclick={() =>
-									(showOtherProviders = !showOtherProviders)}
-							>
-								<td
-									colspan={showOtherProviders ? 5 : 2}
-									class="provider-toggle-cell"
-								>
-									<span
-										class="provider-toggle-arrow"
-										class:provider-toggle-open={showOtherProviders}
-										>&#9656;</span
+							<tr>
+								<td colspan={showOtherProviders ? 5 : 2}>
+									<button
+										type="button"
+										class="provider-toggle"
+										aria-expanded={showOtherProviders}
+										onclick={() =>
+											(showOtherProviders = !showOtherProviders)}
 									>
-									<span>Other providers</span>
-									{#if !showOtherProviders}
-										<span class="provider-toggle-hint"
-											>Serper, Perplexity, OpenAI, DeepSeek,
-											Gemini</span
+										<span
+											class="provider-toggle-arrow"
+											class:provider-toggle-open={showOtherProviders}
+											aria-hidden="true">&#9656;</span
 										>
-									{/if}
+										<span>Other providers</span>
+										{#if !showOtherProviders}
+											<span class="provider-toggle-hint"
+												>Serper, Perplexity, OpenAI, DeepSeek,
+												Gemini</span
+											>
+										{/if}
+									</button>
 								</td>
 							</tr>
 						{/if}
@@ -836,84 +839,7 @@
 						<!-- Other providers -->
 						{#each PROVIDER_LIST.filter((p) => p.id !== "anthropic") as provider}
 							{#if showOtherProviders || hasValidOtherProvider}
-								<tr
-									class:provider-row-active={providers[
-										provider.id
-									].status === "valid"}
-								>
-									<td class="provider-name">
-										<span>{provider.name}</span>
-										{#if providers[provider.id].status === "valid"}
-											<span class="provider-check"
-												>&#10003;</span
-											>
-										{/if}
-									</td>
-									{#each STEPS as s}
-										<td
-											class="step-cell"
-											class:cell-selected={getCellState(
-												provider.id,
-												s.id,
-											) === "selected"}
-											class:cell-available={getCellState(
-												provider.id,
-												s.id,
-											) === "available"}
-											class:cell-unavailable={getCellState(
-												provider.id,
-												s.id,
-											) === "unavailable"}
-											class:cell-unsupported={getCellState(
-												provider.id,
-												s.id,
-											) === "unsupported"}
-											onclick={() =>
-												toggleSelection(
-													provider.id,
-													s.id,
-												)}
-										>
-											{#if getCellState(provider.id, s.id) === "selected"}
-												<span class="cell-icon"
-													>&#9679;</span
-												>
-											{:else if getCellState(provider.id, s.id) === "available"}
-												<span class="cell-icon"
-													>&#9675;</span
-												>
-											{:else if getCellState(provider.id, s.id) === "unavailable"}
-												<span
-													class="cell-icon cell-icon-dim"
-													>&#9675;</span
-												>
-											{:else}
-												<span
-													class="cell-icon cell-icon-none"
-													>&mdash;</span
-												>
-											{/if}
-										</td>
-									{/each}
-									<td class="key-cell">
-										<button
-											class="btn-key"
-											class:btn-key-edit={providers[
-												provider.id
-											].status === "valid"}
-											class:btn-key-add={providers[
-												provider.id
-											].status !== "valid"}
-											onclick={() =>
-												openKeyModal(provider.id)}
-										>
-											{providers[provider.id].status ===
-											"valid"
-												? "Edit"
-												: "Add"}
-										</button>
-									</td>
-								</tr>
+								{@render providerRow(provider.id)}
 							{/if}
 						{/each}
 					</tbody>
@@ -936,187 +862,181 @@
 
 				<!-- Key edit modal -->
 				{#if editingProvider}
-					<!-- svelte-ignore a11y_no_static_element_interactions -->
-					<!-- svelte-ignore a11y_click_events_have_key_events -->
-					<div
-						class="key-modal-overlay"
-						onclick={(e) =>
-							e.target === e.currentTarget && cancelKeyModal()}
+					{@const providerId = editingProvider}
+					<ModalDialog
+						bind:this={keyDialog}
+						title="{PROVIDERS[providerId].name} API key{providers[providerId].status === 'valid' ? ' ✓' : ''}"
+						size="sm"
+						onclose={cancelKeyModal}
 					>
-						<div class="key-modal">
-							<div class="key-modal-header">
-								<h3 class="key-modal-title">
-									{PROVIDERS[editingProvider].name} API Key
-								</h3>
-								{#if providers[editingProvider].status === "valid"}
-									<span class="key-modal-check">&#10003;</span
-									>
-								{/if}
+						<div class="key-input-group">
+							<input
+								bind:this={keyInput}
+								aria-label="{PROVIDERS[providerId].name} API key"
+								autocomplete="off"
+								type={providers[providerId].masked
+									? "password"
+									: "text"}
+								class="key-input"
+								placeholder={PROVIDERS[providerId]
+									.keyPlaceholder}
+								bind:value={
+									providers[providerId].key
+								}
+								oninput={() => {
+									if (
+										providers[providerId]
+											.status === "valid" ||
+										providers[providerId]
+											.status === "invalid"
+									)
+										providers[
+											providerId
+										].status = "idle";
+								}}
+								onkeydown={(e) =>
+									e.key === "Enter" &&
+									(providers[providerId]
+										.status === "valid"
+										? closeKeyModal()
+										: validateProviderKey(
+												providerId,
+											))}
+							/>
+							<button
+								type="button"
+								class="btn-mask"
+								aria-label={providers[providerId].masked
+									? "Show key"
+									: "Hide key"}
+								onclick={() =>
+									toggleMask(providerId)}
+								title={providers[providerId].masked
+									? "Show key"
+									: "Hide key"}
+							>
+								{@render eyeIcon(
+									!providers[providerId].masked,
+								)}
+							</button>
+						</div>
+						{#if providers[providerId].status === "validating"}
+							<div class="key-status">
+								<span class="status-validating"
+									>Validating...</span
+								>
 							</div>
-							<div class="key-modal-body">
-								<div class="key-input-group">
-									<input
-										type={providers[editingProvider].masked
-											? "password"
-											: "text"}
-										class="key-input"
-										placeholder={PROVIDERS[editingProvider]
-											.keyPlaceholder}
-										bind:value={
-											providers[editingProvider].key
-										}
-										oninput={() => {
-											if (
-												providers[editingProvider]
-													.status === "valid" ||
-												providers[editingProvider]
-													.status === "invalid"
-											)
-												providers[
-													editingProvider
-												].status = "idle";
-										}}
-										onkeydown={(e) =>
-											e.key === "Enter" &&
-											(providers[editingProvider]
-												.status === "valid"
-												? closeKeyModal()
-												: validateProviderKey(
-														editingProvider,
-													))}
-									/>
-									<button
-										class="btn-mask"
-										onclick={() =>
-											toggleMask(editingProvider)}
-										title={providers[editingProvider].masked
-											? "Show key"
-											: "Hide key"}
-									>
-										{@render eyeIcon(
-											!providers[editingProvider].masked,
-										)}
-									</button>
-								</div>
-								{#if providers[editingProvider].status === "validating"}
-									<div class="key-status">
-										<span class="status-validating"
-											>Validating...</span
-										>
-									</div>
-								{:else if providers[editingProvider].status === "invalid"}
-									<div class="key-status">
-										<span class="status-invalid"
-											>&#10007; Invalid key</span
-										>
-									</div>
-								{/if}
+						{:else if providers[providerId].status === "invalid"}
+							<div class="key-status">
+								<span class="status-invalid" role="alert"
+									>&#10007; Invalid key</span
+								>
+							</div>
+						{/if}
 
-								{#if providers[editingProvider].status === "valid" && getProviderModelSteps(editingProvider).length > 0}
-									<div class="model-picker-list">
-										{#each getProviderModelSteps(editingProvider) as step}
-											{@const stepLabel = STEPS.find((s) => s.id === step)?.label ?? step}
-											{@const current = getProviderPref(editingProvider, step)}
-											{@const models = getVisibleModelsForStep(editingProvider, step, current)}
-											{@const displayed = getDisplayedModel(editingProvider, step)}
-											<div class="model-picker-group">
-												<div class="model-picker-header">
-													<span class="model-picker-label">{stepLabel}</span>
-													<span
-														class="model-picker-rate"
-														class:model-picker-rate-hover={modelHover[step] !== null}
-													>{formatStepPerDiff(editingProvider!, displayed, step) || formatStepRate(editingProvider!, displayed, step)}</span>
-												</div>
-												<div class="model-chip-row">
-													{#each models as m}
-														{#if models.length > 1}
-															<button
-																type="button"
-																class="model-chip"
-																class:model-chip-selected={current === m.id}
-																class:model-chip-deprecated={m.deprecated}
-																onclick={() =>
-																	setProviderPref(
-																		editingProvider!,
-																		step,
-																		m.id,
-																	)}
-																onmouseenter={() => (modelHover[step] = m.id)}
-																onmouseleave={() => (modelHover[step] = null)}
-																onfocus={() => (modelHover[step] = m.id)}
-																onblur={() => (modelHover[step] = null)}
-															>
-																{m.label}{#if m.deprecated}<span class="model-chip-tag">legacy</span>{/if}
-															</button>
-														{:else}
-															<div
-																class="model-chip model-chip-selected model-chip-static"
-																class:model-chip-deprecated={m.deprecated}
-															>
-																{m.label}{#if m.deprecated}<span class="model-chip-tag">legacy</span>{/if}
-															</div>
-														{/if}
-													{/each}
-												</div>
-											</div>
-										{/each}
+						{#if providers[providerId].status === "valid" && getProviderModelSteps(providerId).length > 0}
+							<div class="model-picker-list">
+								{#each getProviderModelSteps(providerId) as step}
+									{@const stepLabel = STEPS.find((s) => s.id === step)?.label ?? step}
+									{@const current = getProviderPref(providerId, step)}
+									{@const models = getVisibleModelsForStep(providerId, step, current)}
+									{@const displayed = getDisplayedModel(providerId, step)}
+									<div class="model-picker-group">
+										<div class="model-picker-header">
+											<span class="model-picker-label">{stepLabel}</span>
+											<span
+												class="model-picker-rate"
+												class:model-picker-rate-hover={modelHover[step] !== null}
+											>{formatStepPerDiff(providerId, displayed, step) || formatStepRate(providerId, displayed, step)}</span>
+										</div>
+										<div class="model-chip-row">
+											{#each models as m}
+												{#if models.length > 1}
+													<button
+														type="button"
+														class="model-chip"
+														class:model-chip-selected={current === m.id}
+														aria-pressed={current === m.id}
+														class:model-chip-deprecated={m.deprecated}
+														onclick={() =>
+															setProviderPref(
+																providerId,
+																step,
+																m.id,
+															)}
+														onmouseenter={() => (modelHover[step] = m.id)}
+														onmouseleave={() => (modelHover[step] = null)}
+														onfocus={() => (modelHover[step] = m.id)}
+														onblur={() => (modelHover[step] = null)}
+													>
+														{m.label}{#if m.deprecated}<span class="model-chip-tag">legacy</span>{/if}
+													</button>
+												{:else}
+													<div
+														class="model-chip model-chip-selected model-chip-static"
+														class:model-chip-deprecated={m.deprecated}
+													>
+														{m.label}{#if m.deprecated}<span class="model-chip-tag">legacy</span>{/if}
+													</div>
+												{/if}
+											{/each}
+										</div>
 									</div>
-								{/if}
+								{/each}
 							</div>
-							<div class="key-modal-footer">
-								{#if PROVIDERS[editingProvider].docsUrl}
-									<a
-										href={PROVIDERS[editingProvider]
-											.docsUrl}
-										target="_blank"
-										rel="noopener"
-										class="key-docs-link"
-										>Get API key &#8599;</a
+						{/if}
+
+						{#snippet footer()}
+							{#if PROVIDERS[providerId].docsUrl}
+								<a
+									href={PROVIDERS[providerId]
+										.docsUrl}
+									target="_blank"
+									rel="noopener"
+									class="key-docs-link"
+									>Get API key &#8599;</a
+								>
+							{/if}
+							<div class="key-modal-actions">
+								<button
+									class="btn-secondary"
+									onclick={cancelKeyModal}>Cancel</button
+								>
+								{#if providers[providerId].status === "validating"}
+									<button class="btn-primary" disabled
+										>...</button
+									>
+								{:else if providers[providerId].status === "valid" && providers[providerId].key.trim()}
+									<button
+										class="btn-primary"
+										onclick={closeKeyModal}>OK</button
+									>
+								{:else if originalEditingKey && !providers[providerId].key.trim()}
+									<button
+										class="btn-primary"
+										onclick={() => {
+											clearProviderKey(
+												providerId,
+											);
+											closeKeyModal();
+										}}>Remove</button
 									>
 								{:else}
-									<span></span>
-								{/if}
-								<div class="key-modal-actions">
 									<button
-										class="btn-secondary"
-										onclick={cancelKeyModal}>Cancel</button
+										class="btn-primary"
+										onclick={() =>
+											validateProviderKey(
+												providerId,
+											)}
+										disabled={!isValidKeyFormat(
+											providerId,
+											providers[providerId].key,
+										)}>Verify</button
 									>
-									{#if providers[editingProvider].status === "validating"}
-										<button class="btn-primary" disabled
-											>...</button
-										>
-									{:else if providers[editingProvider].status === "valid" && providers[editingProvider].key.trim()}
-										<button
-											class="btn-primary"
-											onclick={closeKeyModal}>OK</button
-										>
-									{:else if originalEditingKey && !providers[editingProvider].key.trim()}
-										<button
-											class="btn-primary"
-											onclick={() => {
-												clearProviderKey(
-													editingProvider,
-												);
-												closeKeyModal();
-											}}>Remove</button
-										>
-									{:else}
-										<button
-											class="btn-primary"
-											onclick={() =>
-												validateProviderKey(
-													editingProvider,
-												)}
-											disabled={!isValidKeyFormat(
-												editingProvider,
-												providers[editingProvider].key,
-											)}>Verify</button
-										>
-									{/if}
-								</div>
+								{/if}
 							</div>
-						</div>
-					</div>
+						{/snippet}
+					</ModalDialog>
 				{/if}
 			</div>
 		{/if}
@@ -1586,7 +1506,7 @@
 		font-size: 0.9rem;
 	}
 
-	.provider-table th {
+	.provider-table thead th {
 		text-align: left;
 		padding: 0.75rem 0.5rem;
 		color: var(--text-subtle);
@@ -1597,7 +1517,8 @@
 		border-bottom: 1px solid var(--border);
 	}
 
-	.provider-table td {
+	.provider-table td,
+	.provider-table tbody th {
 		padding: 0.75rem 0.5rem;
 		border-bottom: 1px solid var(--border-subtle);
 	}
@@ -1617,6 +1538,7 @@
 	}
 
 	.provider-name {
+		text-align: left;
 		font-weight: 500;
 		color: var(--text-secondary);
 	}
@@ -1631,47 +1553,42 @@
 		margin-left: 0.5rem;
 	}
 
-	.step-cell {
+	.provider-table .step-cell {
+		padding: 0.25rem;
 		text-align: center;
-		cursor: default;
-		user-select: none;
 	}
 
-	.step-cell.cell-available,
-	.step-cell.cell-selected {
+	.cell-btn {
+		width: 100%;
+		min-width: 1.75rem;
+		min-height: 2.25rem;
+		padding: 0;
+		background: none;
+		border: none;
+		border-radius: var(--radius);
+		font-size: 1.1rem;
+		line-height: 1;
+		color: var(--text-subtle);
 		cursor: pointer;
 	}
 
-	.step-cell.cell-available:hover {
+	.cell-available:hover {
 		background: var(--bg-card-hover);
 	}
 
-	.cell-icon {
-		font-size: 1.1rem;
-		line-height: 1;
-	}
-
-	.cell-selected .cell-icon {
+	.cell-selected {
 		color: var(--accent);
 	}
 
-	.cell-available .cell-icon {
-		color: var(--text-subtle);
-	}
-
-	.cell-unavailable .cell-icon {
+	.cell-unavailable {
 		color: var(--text-disabled);
 		opacity: 0.5;
+		cursor: default;
 	}
 
-	.cell-icon-dim {
+	.cell-none {
 		color: var(--text-disabled);
 		opacity: 0.5;
-	}
-
-	.cell-icon-none {
-		color: var(--text-disabled);
-		opacity: 0.3;
 	}
 
 	.model-picker-list {
@@ -1799,19 +1716,20 @@
 	}
 
 	/* Provider toggle row */
-	.provider-row-toggle {
-		cursor: pointer;
-		user-select: none;
-	}
-
-	.provider-row-toggle:hover {
-		background: var(--bg-card-hover);
-	}
-
-	.provider-toggle-cell {
-		padding: 0.6rem 0.5rem !important;
-		color: var(--text-subtle);
+	.provider-toggle {
+		width: 100%;
+		padding: 0;
+		background: none;
+		border: none;
+		font: inherit;
 		font-size: 0.8rem;
+		text-align: left;
+		color: var(--text-subtle);
+		cursor: pointer;
+	}
+
+	.provider-toggle:hover {
+		color: var(--text-primary);
 	}
 
 	.provider-toggle-arrow {
@@ -1830,58 +1748,9 @@
 	}
 
 	/* Key Modal */
-	.key-modal-overlay {
-		position: fixed;
-		inset: 0;
-		background: rgba(0, 0, 0, 0.7);
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		z-index: 9999;
-		backdrop-filter: blur(2px);
-	}
-
-	.key-modal {
-		background: var(--bg-card);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-lg);
-		width: 100%;
-		max-width: 400px;
-		margin: 1rem;
-		display: flex;
-		flex-direction: column;
-	}
-
-	.key-modal-header {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		padding: 1rem 1.25rem;
-		border-bottom: 1px solid var(--border-subtle);
-	}
-
-	.key-modal-check {
-		color: var(--accent);
-		font-size: 1.1rem;
-	}
-
-	.key-modal-title {
-		margin: 0;
-		font-size: 1.1rem;
-		font-weight: 600;
-		color: var(--text-primary);
-	}
-
-	.key-modal-body {
-		padding: 1.25rem;
-	}
-
-	.key-modal-footer {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		padding: 1rem 1.25rem;
-		border-top: 1px solid var(--border-subtle);
+	.key-docs-link {
+		margin-right: auto;
+		align-self: center;
 	}
 
 	.key-modal-actions {
@@ -1907,7 +1776,7 @@
 	}
 
 	.key-input:focus {
-		outline: none;
+		outline: 2px solid var(--accent-border);
 		border-color: var(--accent);
 	}
 
@@ -1962,7 +1831,7 @@
 			vertical-align: bottom;
 		}
 
-		.step-col {
+		.provider-table thead .step-col {
 			width: auto;
 			padding: 0.5rem 0.25rem !important;
 			font-size: 0.65rem !important;
@@ -1973,9 +1842,6 @@
 			vertical-align: middle;
 		}
 
-		.step-cell {
-			padding: 0.5rem 0.25rem;
-		}
 	}
 
 	.setup-title {

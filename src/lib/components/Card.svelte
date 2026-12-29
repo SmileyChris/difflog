@@ -22,6 +22,33 @@
     details,
     actions,
   }: Props = $props();
+
+  // A clickable card can hold buttons of its own (hence "link", as anything
+  // inside a "button" is hidden from screen readers). A card wrapped in a real
+  // link has no onclick, and leaves focus and keys to that link.
+  const interactive = $derived(clickable && !!onclick);
+  const role = $derived(
+    interactive ? (header || details || actions ? "link" : "button") : undefined,
+  );
+
+  /** Whether an event came from a control inside the card, which handles it itself */
+  function fromNestedControl(e: Event): boolean {
+    const control = (e.target as Element).closest(
+      "a, button, input, label, select, textarea, [data-card-ignore]",
+    );
+    return !!control && (e.currentTarget as Element).contains(control);
+  }
+
+  function handleClick(e: MouseEvent) {
+    if (interactive && !fromNestedControl(e)) onclick?.(e);
+  }
+
+  function handleKeydown(e: KeyboardEvent) {
+    if (!interactive || e.target !== e.currentTarget) return;
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    onclick?.(e as unknown as MouseEvent);
+  }
 </script>
 
 <div
@@ -30,11 +57,10 @@
   class:card-active={active}
   class:card-action={variant === "action"}
   class:card-subtle={variant === "subtle"}
-  role={clickable ? "button" : undefined}
-  tabIndex={clickable ? 0 : undefined}
-  {onclick}
-  onkeydown={(e) =>
-    clickable && (e.key === "Enter" || e.key === " ") && onclick?.(e as any)}
+  {role}
+  tabindex={interactive ? 0 : undefined}
+  onclick={handleClick}
+  onkeydown={handleKeydown}
 >
   {#if header}
     <div class="card-header">

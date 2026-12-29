@@ -25,8 +25,8 @@
   --text-secondary: #c8c8d0;
   --text-muted: #bbb;
   --text-subtle: #9a9a9a;
-  --text-hint: #7a7a7a;
-  --text-disabled: #6a6a6a;
+  --text-hint: #8c8c8c;
+  --text-disabled: #858585;
   --text-dim: var(--text-muted);
   --text-dimmest: var(--text-hint);
 
@@ -61,8 +61,8 @@
   --md-score: #808090;
 
   /* Typography */
-  --font: 'Inter', -apple-system, sans-serif;
-  --font-mono: 'JetBrains Mono', monospace;
+  --font: 'Inter Variable', -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', monospace;
 
   /* Radii */
   --radius-sm: 4px;

@@ -33,24 +33,24 @@
   }
 
   const show = $derived(!!getProfile()?.syncedAt);
-  const state = $derived(getSyncState());
+  const syncState = $derived(getSyncState());
   const needsPassword = $derived(!getCachedPassword());
   const lastSyncedAgo = $derived(getLastSyncedAgo());
 </script>
 
 {#if show}
-  <div class="sync-dropdown-wrapper" use:clickOutside={() => syncDropdownOpen.value = false}>
+  <div class="sync-dropdown-wrapper" data-card-ignore use:clickOutside={() => syncDropdownOpen.value = false}>
     <button
       class="sync-status"
-      title={state === "syncing" ? "Syncing..." : "Sync status"}
+      title={syncState === "syncing" ? "Syncing..." : "Sync status"}
       onclick={() => syncDropdownOpen.value = !syncDropdownOpen.value}
     >
       <span class="sync-status-cloud">&#9729;</span>
-      {#if state === "syncing"}
+      {#if syncState === "syncing"}
         <span class="sync-status-indicator sync-status-spinning">&#8635;</span>
-      {:else if state === "pending"}
+      {:else if syncState === "pending"}
         <span class="sync-status-indicator sync-status-pending">&#9670;</span>
-      {:else if state === "synced"}
+      {:else if syncState === "synced"}
         <span class="sync-status-indicator sync-status-ok">&#10003;</span>
       {/if}
     </button>

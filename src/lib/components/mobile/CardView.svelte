@@ -645,12 +645,12 @@
 				<!-- svelte-ignore a11y_no_static_element_interactions -->
 				<span class="focus-card-category" onclick={() => showJumpMenu = !showJumpMenu}>{card.categoryTitle}</span>
 				<span class="focus-star-nav">
-					<button class="focus-star-nav-btn" disabled={prevStarIndex < 0} onclick={() => jumpToCard(prevStarIndex)}>&#8249;</button>
-					<button class="focus-star-nav-icon" class:focus-star-nav-icon-active={isStarred(diff.id, card.pIndex)} title={isStarred(diff.id, card.pIndex) ? 'Unstar (s)' : 'Star (s)'} onclick={() => {
+					<button class="focus-star-nav-btn" aria-label="Previous star" disabled={prevStarIndex < 0} onclick={() => jumpToCard(prevStarIndex)}>&#8249;</button>
+					<button class="focus-star-nav-icon" class:focus-star-nav-icon-active={isStarred(diff.id, card.pIndex)} title={isStarred(diff.id, card.pIndex) ? 'Unstar (s)' : 'Star (s)'} aria-label="Star" aria-pressed={isStarred(diff.id, card.pIndex)} onclick={() => {
 						if (card.pIndex < 0) return;
 						toggleStar(diff.id, card.pIndex);
 					}}>★</button>
-					<button class="focus-star-nav-btn" disabled={nextStarIndex < 0} onclick={() => jumpToCard(nextStarIndex)}>&#8250;</button>
+					<button class="focus-star-nav-btn" aria-label="Next star" disabled={nextStarIndex < 0} onclick={() => jumpToCard(nextStarIndex)}>&#8250;</button>
 				</span>
 			</div>
 			<div class="focus-card-content">
@@ -689,19 +689,19 @@
 
 <footer class="focus-footer focus-footer-mobile">
 	<span class="focus-card-category-label">
-		<button class="focus-nav-arrow" class:focus-nav-disabled={!prevDiff} disabled={!prevDiff} onclick={() => prevDiff && slideTo(prevDiff, 'right')}>&#8249;</button>
+		<button class="focus-nav-arrow" class:focus-nav-disabled={!prevDiff} aria-label="Older diff" disabled={!prevDiff} onclick={() => prevDiff && slideTo(prevDiff, 'right')}>&#8249;</button>
 		{new Date(diff.generated_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
 		{#if !nextDiff && onNewest}
 			<button class="focus-nav-arrow" onclick={() => slideOut('left', onNewest!)}><span class="focus-nav-diamond">&#9670;</span> <span class="focus-nav-gen-label">New diff</span> &#8250;</button>
 		{:else}
-			<button class="focus-nav-arrow" class:focus-nav-disabled={!nextDiff} disabled={!nextDiff} onclick={() => nextDiff && slideTo(nextDiff, 'left')}>&#8250;</button>
+			<button class="focus-nav-arrow" class:focus-nav-disabled={!nextDiff} aria-label="Newer diff" disabled={!nextDiff} onclick={() => nextDiff && slideTo(nextDiff, 'left')}>&#8250;</button>
 		{/if}
 	</span>
 	<span></span>
 	{#if visibleCard > 0 && visibleCard <= flatCards.length}
-		<button class="focus-card-position" onclick={() => showJumpMenu = !showJumpMenu}>{visibleCard} / {flatCards.length} <span class="focus-card-hamburger">&#9776;</span></button>
+		<button class="focus-card-position" aria-label="Card {visibleCard} of {flatCards.length}: jump to another" aria-expanded={showJumpMenu} onclick={() => showJumpMenu = !showJumpMenu}>{visibleCard} / {flatCards.length} <span class="focus-card-hamburger">&#9776;</span></button>
 	{:else}
-		<button class="focus-card-position" onclick={() => showJumpMenu = !showJumpMenu}><span class="focus-card-hamburger">&#9776;</span></button>
+		<button class="focus-card-position" aria-label="Jump to a card" aria-expanded={showJumpMenu} onclick={() => showJumpMenu = !showJumpMenu}><span class="focus-card-hamburger">&#9776;</span></button>
 	{/if}
 </footer>
 </div><!-- .focus-slide-wrapper -->
