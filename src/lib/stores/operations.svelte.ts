@@ -2,6 +2,7 @@
 // These coordinate actions across profiles, history, stars, and sync
 
 import { browser } from '$app/environment';
+import type { GenerationDepth } from '$lib/utils/constants';
 import { timeAgo } from '$lib/utils/time.svelte';
 import { ApiError } from '$lib/utils/api';
 
@@ -78,7 +79,7 @@ export function createProfile(data: {
 	frameworks: string[];
 	tools: string[];
 	topics: string[];
-	depth: string;
+	depth: GenerationDepth;
 	customFocus: string;
 }): string {
 	const id = createProfileBase(data);

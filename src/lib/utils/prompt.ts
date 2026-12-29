@@ -1,4 +1,4 @@
-import { type GenerationDepth } from './constants';
+import { type GenerationDepth, parseDepth } from './constants';
 
 interface Profile {
   name: string;
@@ -92,7 +92,7 @@ ${profile.customFocus ? `- Custom focus: ${profile.customFocus}` : ''}
 - Date: ${currentDate}
 - Intelligence Window: ${windowText}
 
-DEPTH: ${DEPTH_INSTRUCTIONS[(profile.depth as GenerationDepth) || 'standard']}
+DEPTH: ${DEPTH_INSTRUCTIONS[parseDepth(profile.depth)]}
 ${webSection}${feedSection}${sourcesNote}${previousDiffSection}
 
 Generate the diff now. Start with the # title, then a one-paragraph executive summary, then ## sections.`;

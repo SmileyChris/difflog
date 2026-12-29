@@ -3,7 +3,8 @@
 	import { goto } from '$app/navigation';
 	import { ModalDialog, InputField } from '$lib/components';
 	import { importProfile as importProfileApi, rememberPassword } from '$lib/stores/sync.svelte';
-	import { isShareCode, resolveShareCode } from '$lib/utils/share-code';
+	import { isShareCode, parseProfileId, resolveShareCode } from '$lib/utils/share-code';
+	import { loadQrScanner } from '$lib/utils/qr';
 
 	interface Props {
 		open: boolean;
@@ -14,13 +15,11 @@
 
 	let profileId = $state('');
 	let password = $state('');
-	let remember = $state(true);
+	let remember = $state(false);
 	let error = $state('');
 	let importing = $state(false);
 
-	const isValidUuid = $derived(
-		/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(profileId.trim())
-	);
+	const isValidId = $derived(parseProfileId(profileId) !== null);
 
 	// Share code resolution state
 	let resolving = $state(false);
@@ -96,26 +95,24 @@
 		scannerError = '';
 		scanning = true;
 
-		// Dynamically load jsQR
-		if (!(window as { jsQR?: unknown }).jsQR) {
-			try {
-				await new Promise<void>((resolve, reject) => {
-					const script = document.createElement('script');
-					script.src = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js';
-					script.onload = () => resolve();
-					script.onerror = () => reject(new Error('Failed to load QR scanner'));
-					document.head.appendChild(script);
-				});
-			} catch {
-				scannerError = 'Failed to load QR scanner library.';
-				return;
-			}
+		let readQr: Awaited<ReturnType<typeof loadQrScanner>>;
+		try {
+			readQr = await loadQrScanner();
+		} catch {
+			scannerError = 'Failed to load QR scanner.';
+			return;
 		}
+		if (!scanning) return;
 
 		try {
 			const stream = await navigator.mediaDevices.getUserMedia({
 				video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } }
 			});
+			if (!scanning) {
+				// Cancelled while the browser was asking about the camera
+				stream.getTracks().forEach((track) => track.stop());
+				return;
+			}
 			scannerStream = stream;
 
 			const video = videoEl!;
@@ -132,18 +129,10 @@
 				canvas.height = video.videoHeight;
 				ctx.drawImage(video, 0, 0);
 
-				const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-				const jsQR = (window as { jsQR: (data: Uint8ClampedArray, width: number, height: number) => { data: string } | null }).jsQR;
-				const code = jsQR(imageData.data, canvas.width, canvas.height);
-
-				if (code) {
-					const uuidMatch = code.data.match(
-						/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
-					);
-					if (uuidMatch) {
-						stopScanner();
-						profileId = uuidMatch[0];
-					}
+				const id = parseProfileId(readQr(ctx.getImageData(0, 0, canvas.width, canvas.height)) ?? '');
+				if (id) {
+					stopScanner();
+					profileId = id;
 				}
 			}, 150);
 		} catch (err: unknown) {
@@ -172,12 +161,12 @@
 	}
 
 	async function handleImport() {
-		const id = profileId.trim();
-		if (!id || !password) return;
+		if (!profileId.trim() || !password) return;
 
 		error = '';
 
-		if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+		const id = parseProfileId(profileId);
+		if (!id) {
 			error = 'Invalid profile ID format';
 			return;
 		}
@@ -212,7 +201,6 @@
 	title="Import Shared Profile"
 	subtitle="Sync a profile that's been uploaded to the server from another device."
 	error={scanning ? '' : error}
-	size="md"
 	dark={true}
 	onclose={handleClose}
 >
@@ -233,9 +221,9 @@
 		<div class="import-id-row">
 			<InputField
 				id="import-profile-id"
-				placeholder="diff-●●●● or full profile ID"
+				placeholder="diff-●●●●-●●●● or full profile ID"
 				bind:value={profileId}
-				status={resolving ? 'checking' : codeError ? 'invalid' : isValidUuid ? 'valid' : null}
+				status={resolving ? 'checking' : codeError ? 'invalid' : isValidId ? 'valid' : null}
 			/>
 			<button class="btn-secondary import-scan-btn" title="Scan QR code" onclick={startScanner}>
 				<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">

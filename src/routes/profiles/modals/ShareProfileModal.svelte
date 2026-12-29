@@ -5,6 +5,7 @@
 		shareProfile as shareProfileApi,
 		rememberPassword
 	} from '$lib/stores/sync.svelte';
+	import { MIN_PASSWORD_LENGTH, checkNewPassword } from '$lib/utils/password';
 
 	interface Props {
 		open: boolean;
@@ -16,7 +17,7 @@
 
 	let password = $state('');
 	let passwordConfirm = $state('');
-	let remember = $state(true);
+	let remember = $state(false);
 	let error = $state('');
 	let sharing = $state(false);
 
@@ -39,7 +40,8 @@
 	async function handleShare() {
 		if (!password || password !== passwordConfirm) return;
 
-		error = '';
+		error = checkNewPassword(password) ?? '';
+		if (error) return;
 		sharing = true;
 
 		try {
@@ -80,22 +82,22 @@
 	<div class="prof-info">
 		<div class="prof-info-item">
 			<span class="prof-info-icon">&#128274;</span>
-			<span>Password encrypts your API key locally</span>
+			<span>Your password encrypts your diffs and API keys in this browser. We can't reset it.</span>
 		</div>
 		<div class="prof-info-item">
 			<span class="prof-info-icon">&#9729;</span>
-			<span>Encrypted data stored on server</span>
+			<span>Encrypted data is stored on the server. Your profile's name and topics are not encrypted.</span>
 		</div>
 		<div class="prof-info-item">
 			<span class="prof-info-icon">&#128273;</span>
-			<span>Only someone with the password can decrypt</span>
+			<span>Use a long password you don't use anywhere else</span>
 		</div>
 	</div>
 
 	<InputField
 		label="Choose a password"
 		type="password"
-		placeholder="Enter a secure password"
+		placeholder="At least {MIN_PASSWORD_LENGTH} characters"
 		bind:value={password}
 	/>
 

@@ -4,6 +4,7 @@
  */
 
 import type { RequestHandler } from './$types';
+import { errorResponse } from '../../http';
 import type { ProfileRow, ShareResponse } from '../../types';
 
 export const GET: RequestHandler = async ({ params, platform }) => {
@@ -71,11 +72,7 @@ export const GET: RequestHandler = async ({ params, platform }) => {
 				'Cache-Control': 'no-cache'
 			}
 		});
-	} catch (error: any) {
-		console.error('Share profile error:', error);
-		return new Response(JSON.stringify({ error: error.message || 'Internal server error' }), {
-			status: 500,
-			headers: { 'Content-Type': 'application/json' }
-		});
+	} catch (error) {
+		return errorResponse(error, 'Share profile error');
 	}
 };

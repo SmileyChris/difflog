@@ -1,3 +1,5 @@
+export type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
+
 /**
  * API Error with status code and optional retry information
  */
@@ -20,7 +22,7 @@ export class ApiError extends Error {
 export async function fetchJson<T>(
   url: string,
   options?: RequestInit,
-  fetchFn: typeof fetch = fetch
+  fetchFn: FetchFn = fetch
 ): Promise<T> {
   const res = await fetchFn(url, options);
 
@@ -59,7 +61,7 @@ export async function fetchJson<T>(
 export async function postJson<T>(
   url: string,
   body: unknown,
-  fetchFn: typeof fetch = fetch
+  fetchFn: FetchFn = fetch
 ): Promise<T> {
   return fetchJson<T>(url, {
     method: 'POST',
@@ -146,10 +148,9 @@ export async function validateDeepSeekKey(apiKey: string): Promise<boolean> {
  */
 export async function validateGeminiKey(apiKey: string): Promise<boolean> {
   try {
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1/models?key=${apiKey}`,
-      { method: 'GET' }
-    );
+    const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+      headers: { 'x-goog-api-key': apiKey }
+    });
     return response.ok;
   } catch {
     return false;

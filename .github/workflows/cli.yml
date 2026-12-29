@@ -42,7 +42,7 @@ jobs:
 
       - name: Install dependencies
         if: steps.version.outputs.changed == 'true'
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: Sync SvelteKit types
         if: steps.version.outputs.changed == 'true'

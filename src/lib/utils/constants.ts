@@ -12,6 +12,12 @@ export const DEPTHS = [
 
 export type GenerationDepth = typeof DEPTHS[number]['id'];
 
+/** A depth as saved in a profile. Older CLIs saved "detailed" for "deep". */
+export function parseDepth(depth: string | null | undefined): GenerationDepth {
+	if (depth === 'detailed') return 'deep';
+	return DEPTHS.find((d) => d.id === depth)?.id ?? 'standard';
+}
+
 export const DEPTH_TOKEN_LIMITS: Record<string, number> = {
   quick: 4096,
   standard: 8192,

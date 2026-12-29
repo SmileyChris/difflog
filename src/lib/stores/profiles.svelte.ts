@@ -1,4 +1,5 @@
 import { browser } from '$app/environment';
+import type { GenerationDepth } from '$lib/utils/constants';
 import { persist } from './persist.svelte';
 import type { Profile } from '$lib/utils/sync';
 
@@ -78,7 +79,7 @@ export function createProfileBase(data: {
 	frameworks: string[];
 	tools: string[];
 	topics: string[];
-	depth: string;
+	depth: GenerationDepth;
 	customFocus: string;
 }): string {
 	const id = crypto.randomUUID();

@@ -176,7 +176,7 @@ describe('OpenAI', () => {
         { type: 'url_citation', url: 'https://b', title: 'B' },
       ])),
     ] });
-    expect(await searchWithOpenAI('k', { languages: ['Rust'] }, 7)).toEqual([
+    expect(await searchWithOpenAI('k', { languages: ['Rust'] }, { windowDays: 7 })).toEqual([
       { title: 'A', url: 'https://a', snippet: 'About A' },
       { title: 'B', url: 'https://b', snippet: '' },
     ]);
@@ -185,8 +185,8 @@ describe('OpenAI', () => {
 
   test('search is skipped when turned off or when the chosen provider has no key', async () => {
     const calls = mockFetch({});
-    expect(await searchWeb({ serper: 's' }, { languages: ['Rust'] }, 7, null)).toEqual([]);
-    expect(await searchWeb({ serper: 's' }, { languages: ['Rust'] }, 7, 'openai')).toEqual([]);
+    expect(await searchWeb({ serper: 's' }, { languages: ['Rust'] }, null)).toEqual([]);
+    expect(await searchWeb({ serper: 's' }, { languages: ['Rust'] }, 'openai')).toEqual([]);
     expect(calls).toHaveLength(0);
   });
 

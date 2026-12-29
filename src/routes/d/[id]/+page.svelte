@@ -78,7 +78,7 @@
 	<title>{diff?.title ? `${diff.title} - diff·log` : 'diff·log'}</title>
 </svelte:head>
 
-{#if showMobileCards}
+{#if showMobileCards && diff}
 	<div class="mobile-diff-page">
 		<CardView
 			diff={diff}

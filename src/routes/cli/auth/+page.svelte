@@ -6,6 +6,7 @@
 	import { histories } from '$lib/stores/history.svelte';
 	import { encryptData } from '$lib/utils/crypto';
 	import { fetchJson } from '$lib/utils/api';
+	import { qrDataUrl as toQrDataUrl } from '$lib/utils/qr';
 
 	let profileId = $state('');
 	let error = $state('');
@@ -82,20 +83,7 @@
 
 	async function generateQrCode() {
 		try {
-			if (!(window as { qrcode?: unknown }).qrcode) {
-				await new Promise<void>((resolve, reject) => {
-					const script = document.createElement('script');
-					script.src = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js';
-					script.onload = () => resolve();
-					script.onerror = () => reject();
-					document.head.appendChild(script);
-				});
-			}
-			const qrLib = (window as { qrcode: (typeNumber: number, errorCorrectionLevel: string) => { addData: (data: string) => void; make: () => void; createDataURL: (cellSize: number, margin: number) => string } }).qrcode;
-			const qr = qrLib(0, 'M');
-			qr.addData(`${window.location.origin}/cli/auth?code=${code}&expires=${expires}`);
-			qr.make();
-			qrDataUrl = qr.createDataURL(5, 4);
+			qrDataUrl = await toQrDataUrl(`${window.location.origin}/cli/auth?code=${code}&expires=${expires}`, 5);
 		} catch {
 			// QR generation failed silently
 		}

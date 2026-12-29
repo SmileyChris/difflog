@@ -24,6 +24,15 @@ export function formatShareCode(code: string): string {
 	return `diff-${code.toLowerCase().replace(/^(.{4})/, '$1-')}`;
 }
 
+/**
+ * The profile ID in `input`, or null if it isn't one. IDs are UUIDs, without the
+ * dashes when an older CLI made the profile.
+ */
+export function parseProfileId(input: string): string | null {
+	const id = input.trim().toLowerCase();
+	return /^[0-9a-f]{8}(-?)[0-9a-f]{4}\1[0-9a-f]{4}\1[0-9a-f]{4}\1[0-9a-f]{12}$/.test(id) ? id : null;
+}
+
 /** Check if a share code is still alive (not consumed or expired) */
 export async function peekShareCode(code: string): Promise<boolean> {
 	const normalized = parseShareCode(code);

@@ -17,7 +17,7 @@ export function clearKeyCache(): void {
 /**
  * Derive an AES-256-GCM encryption key from a password using PBKDF2
  */
-export function deriveKey(password: string, salt: Uint8Array): Promise<CryptoKey> {
+export function deriveKey(password: string, salt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
   const cacheKey = `${uint8ToBase64(salt)}:${password}`;
   let key = keyCache.get(cacheKey);
   if (!key) {
@@ -29,7 +29,7 @@ export function deriveKey(password: string, salt: Uint8Array): Promise<CryptoKey
   return key;
 }
 
-async function deriveKeyUncached(password: string, salt: Uint8Array): Promise<CryptoKey> {
+async function deriveKeyUncached(password: string, salt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
   const encoder = new TextEncoder();
   const keyMaterial = await crypto.subtle.importKey(
     'raw',
@@ -163,7 +163,7 @@ export function uint8ToBase64(bytes: Uint8Array): string {
 /**
  * Convert base64 string to Uint8Array
  */
-export function base64ToUint8(base64: string): Uint8Array {
+export function base64ToUint8(base64: string): Uint8Array<ArrayBuffer> {
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {

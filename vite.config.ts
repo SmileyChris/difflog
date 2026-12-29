@@ -9,6 +9,10 @@ export default defineConfig({
 	define: {
 		__APP_VERSION__: JSON.stringify(pkg.version)
 	},
+	build: {
+		// The content security policy only allows fonts from files, not from `data:` URLs
+		assetsInlineLimit: (file) => (file.endsWith('.woff2') ? false : undefined)
+	},
 	server: {
 		port: 8788,
 		strictPort: false

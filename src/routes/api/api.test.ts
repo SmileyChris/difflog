@@ -40,11 +40,11 @@ describe('ownership', () => {
 			tldrs: [{ id: 'd1:0', encrypted_data: 'x' }],
 			deleted_diff_ids: ['d1'],
 		});
-		expect((await res.json()).rejected.diffs).toEqual(['d1']);
+		expect((await res.json() as any).rejected.diffs).toEqual(['d1']);
 
 		const shown = await (await server.fetch('/api/diff/d1/public')).json();
 		expect(shown).toMatchObject({ content: 'original', profile_name: 'victim' });
-		const mine = await (await post(`${VICTIM}/content`, { password_hash: hashes[VICTIM] })).json();
+		const mine = await (await post(`${VICTIM}/content`, { password_hash: hashes[VICTIM] })).json() as any;
 		expect(mine.stars).toEqual([{ id: 'd1:0', encrypted_data: 'star' }]);
 		expect(mine.tldrs).toEqual([{ id: 'd1:0', encrypted_data: 'tldr' }]);
 	});
@@ -52,7 +52,7 @@ describe('ownership', () => {
 	test('a profile can update its own items', async () => {
 		await sync(VICTIM, { diffs: [{ id: 'd1', encrypted_data: publicDiff('v1') }] });
 		await sync(VICTIM, { diffs: [{ id: 'd1', encrypted_data: publicDiff('v2') }] });
-		expect((await (await server.fetch('/api/diff/d1/public')).json()).content).toBe('v2');
+		expect((await (await server.fetch('/api/diff/d1/public')).json() as any).content).toBe('v2');
 	});
 });
 
@@ -104,7 +104,7 @@ describe('password lockout', () => {
 		server.sqlite.exec("UPDATE profiles SET lockout_until = '2020-01-01T00:00:00.000Z', last_failed_at = datetime('now', '-11 minutes')");
 		expect((await post(`${VICTIM}/content`, { password_hash: hashes[VICTIM] })).status).toBe(200);
 		const retry = await post(`${VICTIM}/content`, { password_hash: 'salt:wrong' });
-		expect((await retry.json()).attempts_remaining).toBe(4);
+		expect((await retry.json() as any).attempts_remaining).toBe(4);
 	});
 });
 

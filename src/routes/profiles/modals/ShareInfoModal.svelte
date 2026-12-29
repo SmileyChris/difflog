@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qrDataUrl as toQrDataUrl } from "$lib/utils/qr";
   import { ModalDialog } from "$lib/components";
   import { createShareCode, formatShareCode, peekShareCode } from "$lib/utils/share-code";
 
@@ -63,32 +64,7 @@
     copied = false;
 
     try {
-      if (!(window as { qrcode?: unknown }).qrcode) {
-        await new Promise<void>((resolve, reject) => {
-          const script = document.createElement("script");
-          script.src =
-            "https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js";
-          script.onload = () => resolve();
-          script.onerror = () => reject();
-          document.head.appendChild(script);
-        });
-      }
-      const qrLib = (
-        window as {
-          qrcode: (
-            typeNumber: number,
-            errorCorrectionLevel: string,
-          ) => {
-            addData: (data: string) => void;
-            make: () => void;
-            createDataURL: (cellSize: number, margin: number) => string;
-          };
-        }
-      ).qrcode;
-      const qr = qrLib(0, "M");
-      qr.addData(profileId);
-      qr.make();
-      qrDataUrl = qr.createDataURL(6, 4);
+      qrDataUrl = await toQrDataUrl(profileId, 6);
     } catch {
       // QR generation failed
     }

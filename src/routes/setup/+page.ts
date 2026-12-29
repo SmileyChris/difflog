@@ -1,5 +1,5 @@
 import { profiles, getProfile } from '$lib/stores/profiles.svelte';
-import { LANGUAGES, FRAMEWORKS, TOOLS, TOPICS } from '$lib/utils/constants';
+import { LANGUAGES, FRAMEWORKS, TOOLS, TOPICS, parseDepth } from '$lib/utils/constants';
 import { PROVIDERS, STEPS } from '$lib/utils/providers';
 import type { ProviderStep } from '$lib/utils/providers';
 
@@ -64,7 +64,7 @@ export function load({ url }) {
 				frameworks: [...(p.frameworks || [])],
 				tools: [...(p.tools || [])],
 				topics: [...(p.topics || [])],
-				depth: p.depth || 'standard',
+				depth: parseDepth(p.depth),
 				customFocus: p.customFocus || ''
 			},
 			customItems: {

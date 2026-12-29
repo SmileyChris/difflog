@@ -1,9 +1,10 @@
 /// <reference types="@sveltejs/kit" />
 /// <reference types="@cloudflare/workers-types" />
 
-declare const __APP_VERSION__: string;
-
 declare global {
+	/** Set by Vite, from package.json */
+	const __APP_VERSION__: string;
+
 	namespace App {
 		interface Error {
 			message: string;

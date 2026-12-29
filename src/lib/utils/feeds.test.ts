@@ -284,7 +284,7 @@ describe('resolved mappings integration', () => {
     const resolved = await resolveSourcesForItem({ anthropic: 'key' }, 'Homelab', 'topic');
 
     // Step 4: Save to profile (simulating what dashboard does)
-    profile.resolvedMappings = { 'Homelab': resolved };
+    profile.resolvedMappings = { 'Homelab': resolved! };
 
     // Step 5: No longer unmapped
     const unmappedAfter = getUnmappedItems(profile as any);
@@ -515,7 +515,7 @@ ITEM: "TypeScript 5.5 Features" | https://devblogs.microsoft.com/ts-5.5 | New fe
       }),
     })) as any;
 
-    const results = await searchWithAnthropic('test-api-key', profile as any, 7);
+    const results = await searchWithAnthropic('test-api-key', profile as any, { windowDays: 7 });
 
     expect(results).toHaveLength(2);
     expect(results[0].title).toBe('Rust 1.80 Released');
@@ -540,7 +540,7 @@ ITEM: "TypeScript 5.5 Features" | https://devblogs.microsoft.com/ts-5.5 | New fe
       }),
     })) as any;
 
-    const results = await searchWithAnthropic('test-api-key', profile as any, 7);
+    const results = await searchWithAnthropic('test-api-key', profile as any, { windowDays: 7 });
 
     expect(results.length).toBeGreaterThan(0);
     expect(results[0].url).toBe('https://blog.rust-lang.org/1.80');
@@ -552,7 +552,7 @@ ITEM: "TypeScript 5.5 Features" | https://devblogs.microsoft.com/ts-5.5 | New fe
       status: 500,
     })) as any;
 
-    const results = await searchWithAnthropic('test-api-key', profile as any, 7);
+    const results = await searchWithAnthropic('test-api-key', profile as any, { windowDays: 7 });
 
     expect(results).toEqual([]);
   });
@@ -560,7 +560,7 @@ ITEM: "TypeScript 5.5 Features" | https://devblogs.microsoft.com/ts-5.5 | New fe
   test('handles network errors gracefully', async () => {
     globalThis.fetch = mock(() => Promise.reject(new Error('Network error'))) as any;
 
-    const results = await searchWithAnthropic('test-api-key', profile as any, 7);
+    const results = await searchWithAnthropic('test-api-key', profile as any, { windowDays: 7 });
 
     expect(results).toEqual([]);
   });
@@ -573,7 +573,7 @@ ITEM: "TypeScript 5.5 Features" | https://devblogs.microsoft.com/ts-5.5 | New fe
       topics: [],
     };
 
-    const results = await searchWithAnthropic('test-api-key', emptyProfile as any, 7);
+    const results = await searchWithAnthropic('test-api-key', emptyProfile as any, { windowDays: 7 });
 
     expect(results).toEqual([]);
   });

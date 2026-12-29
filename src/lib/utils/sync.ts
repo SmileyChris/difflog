@@ -6,7 +6,7 @@ import {
   uint8ToBase64
 } from './crypto';
 import { type GenerationDepth } from './constants';
-import { ApiError, fetchJson, postJson } from './api';
+import { ApiError, fetchJson, postJson, type FetchFn } from './api';
 import { STORAGE_KEYS } from './constants';
 import {
   starId,
@@ -234,7 +234,7 @@ export function hasPendingChanges(pending: PendingChanges | null): boolean {
 /** Where to send requests. The CLI needs absolute URLs and its own fetch. */
 export interface ApiOptions {
   baseUrl?: string;
-  fetchFn?: typeof fetch;
+  fetchFn?: FetchFn;
 }
 
 export interface EncryptedRow {

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { checkNewPassword } from '$lib/utils/password';
 	import { ModalDialog, InputField } from '$lib/components';
 	import { activeProfileId } from '$lib/stores/profiles.svelte';
 	import { switchProfileWithSync, updatePasswordSync } from '$lib/stores/sync.svelte';
@@ -42,12 +43,9 @@
 			error = 'Passwords do not match';
 			return;
 		}
-		if (newPassword.length < 8) {
-			error = 'Password must be at least 8 characters';
-			return;
-		}
+		error = checkNewPassword(newPassword) ?? '';
+		if (error) return;
 
-		error = '';
 		updating = true;
 
 		try {

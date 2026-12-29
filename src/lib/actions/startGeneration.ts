@@ -14,8 +14,7 @@ import {
 	clearGenerationState,
 } from '$lib/stores/ui.svelte';
 import { addDiff, deleteDiff } from '$lib/stores/operations.svelte';
-import type { GenerationDepth } from '$lib/utils/constants';
-import { WAIT_TIPS } from '$lib/utils/constants';
+import { WAIT_TIPS, parseDepth, type GenerationDepth } from '$lib/utils/constants';
 import { DEMO_DELAY_MS } from '$lib/constants/mobile';
 import { findPreviousDiff } from '$lib/utils/time';
 import type { Diff, ResolvedMapping } from '$lib/utils/sync';
@@ -61,7 +60,7 @@ export async function startGeneration(callbacks: StartGenerationCallbacks): Prom
 
 	onScanStart();
 
-	const selectedDepth = depthOverride || profile.depth || 'standard';
+	const selectedDepth = depthOverride || parseDepth(profile.depth);
 
 	try {
 		const result = await runGeneration({
@@ -71,7 +70,7 @@ export async function startGeneration(callbacks: StartGenerationCallbacks): Prom
 				frameworks: profile.frameworks || [],
 				tools: profile.tools || [],
 				topics: profile.topics || [],
-				depth: (profile.depth as GenerationDepth) || 'standard',
+				depth: parseDepth(profile.depth),
 			},
 			selectedDepth,
 			lastDiffDate: previous?.generated_at ?? null,

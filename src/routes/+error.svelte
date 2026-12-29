@@ -8,7 +8,7 @@
 </svelte:head>
 
 <main id="content">
-	<PageHeader pageTitle="{page.status}" icon="diamond">
+	<PageHeader pageTitle={String(page.status)} icon="diamond">
 		<a href="/" class="header-link">back to home</a>
 	</PageHeader>
 

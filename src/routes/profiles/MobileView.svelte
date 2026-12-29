@@ -18,7 +18,7 @@
 	import { getStars } from '$lib/stores/stars.svelte';
 	import { daysSince } from '$lib/utils/time.svelte';
 	import { STREAK_TOLERANCE_DAYS } from '$lib/utils/streak';
-	import { DEPTHS } from '$lib/utils/constants';
+	import { DEPTHS, parseDepth } from '$lib/utils/constants';
 	import { goto } from '$app/navigation';
 	import StreakCalendar from '../StreakCalendar.svelte';
 	import PasswordUpdateModal from './modals/PasswordUpdateModal.svelte';
@@ -246,7 +246,7 @@
 						<span class="account-field-label">Default Depth</span>
 						<div class="account-chips">
 							{#each DEPTHS as d}
-								<span class="account-tag" class:account-tag-active={(profile.depth || 'standard') === d.id}>{d.icon} {d.label}</span>
+								<span class="account-tag" class:account-tag-active={parseDepth(profile.depth) === d.id}>{d.icon} {d.label}</span>
 							{/each}
 						</div>
 					</div>
