@@ -1,6 +1,7 @@
-import { saveSession, saveDiffs, saveProfile, clearSession } from '../config';
-import type { Profile, Diff } from '../config';
-import { login, localAwareFetch, BASE } from '../api';
+import { saveSession, getDiffs, saveProfile, clearSession } from '../config';
+import type { Profile } from '../config';
+import { localAwareFetch, BASE } from '../api';
+import { API, sync } from '../sync';
 import { decryptData } from '../../lib/utils/crypto';
 import { importProfile } from '../../lib/utils/sync';
 import { setPassword } from 'cross-keychain';
@@ -103,59 +104,41 @@ async function webLogin(noBrowser: boolean): Promise<void> {
 
 	const { profileId } = await pollForRelay(code, expires);
 
-	// Prompt for password to decrypt API keys
 	process.stderr.write('\n');
 	const password = await prompt('  Enter profile password: ', true);
 	process.stderr.write('\n');
+	await finishLogin(profileId, password);
+}
 
-	// Use import flow to fetch profile and decrypt keys
+/** Fetch the profile, store its keys in the OS keychain, and cache its diffs. */
+async function finishLogin(profileId: string, password: string): Promise<void> {
 	process.stderr.write('  Fetching profile...\n');
-	const { profile, diffs } = await importProfile(profileId, password, {
-		baseUrl: BASE,
-		fetchFn: localAwareFetch
-	});
+	const { profile } = await importProfile(profileId, password, API);
 
-	// Store API keys in OS keychain
-	if (profile.apiKeys) {
-		let keysStored = 0;
-		for (const [provider, key] of Object.entries(profile.apiKeys)) {
-			if (key) {
-				try {
-					await setPassword(SERVICE_NAME, provider, key);
-					keysStored++;
-				} catch (err) {
-					process.stderr.write(`  Warning: Failed to store ${provider} key in keychain\n`);
-				}
-			}
+	let keysStored = 0;
+	for (const [provider, key] of Object.entries(profile.apiKeys ?? {})) {
+		if (!key) continue;
+		try {
+			await setPassword(SERVICE_NAME, provider, key);
+			keysStored++;
+		} catch {
+			process.stderr.write(`  Warning: Failed to store ${provider} key in keychain\n`);
 		}
-		if (keysStored > 0) {
-			process.stderr.write(`  ✓ Stored ${keysStored} API key(s) in OS keychain\n`);
-		}
+	}
+	if (keysStored > 0) {
+		process.stderr.write(`  ✓ Stored ${keysStored} API key(s) in OS keychain\n`);
 	}
 
 	// Save profile without API keys (they're in keychain now)
-	const profileWithoutKeys = { ...profile };
-	delete profileWithoutKeys.apiKeys;
-
-	clearSession();
-	saveSession({ profileId: profile.id, password, passwordSalt: profile.passwordSalt || '', salt: profile.salt || '' });
-	saveProfile(profileWithoutKeys);
-	saveDiffs(diffs);
-
-	process.stderr.write(`  Logged in as ${profile.name}. ${diffs.length} diff(s) cached.\n`);
-}
-
-async function directLogin(profileId: string, password: string): Promise<void> {
-	process.stderr.write('Logging in...\n');
-
-	const { session, profile, diffs } = await login(profileId, password);
+	const { apiKeys: _keys, salt = '', passwordSalt = '', ...profileWithoutKeys } = profile;
+	const session = { profileId: profile.id!, password, passwordSalt, salt };
 
 	clearSession();
 	saveSession(session);
-	saveProfile(profile);
-	saveDiffs(diffs);
+	saveProfile(profileWithoutKeys as Profile);
+	await sync(session);
 
-	process.stderr.write(`Logged in as ${profile.name}. ${diffs.length} diff(s) cached.\n`);
+	process.stderr.write(`  Logged in as ${profile.name}. ${getDiffs().length} diff(s) cached.\n`);
 }
 
 export async function loginCommand(args: string[]): Promise<void> {
@@ -191,7 +174,7 @@ Flags:
 				password = await prompt('  Enter profile password: ', true);
 				process.stderr.write('\n');
 			}
-			await directLogin(profileId, password);
+			await finishLogin(profileId, password);
 		} else {
 			// Web-based login (default interactive flow)
 			await webLogin(noBrowser);

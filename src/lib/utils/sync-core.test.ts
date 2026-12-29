@@ -149,9 +149,7 @@ describe('sync-core.ts', () => {
       expect(result.merged[0].isPublic).toBe(true);
     });
 
-    test('stale tombstone dropped: server still has diff a client tried to delete', async () => {
-      // Scenario: client A deleted offline, client B re-created it or client A's delete
-      // never landed; server presence means the tombstone is stale.
+    test('a diff deleted here stays deleted until the server hears about it', async () => {
       const serverDiff = makeDiff({ id: 's1' });
       const encrypted = await encryptData(serverDiff, password, salt);
       const pending = emptyPending();
@@ -164,10 +162,8 @@ describe('sync-core.ts', () => {
         password,
         salt,
       );
-      expect(result.merged).toHaveLength(1);
-      expect(result.merged[0].id).toBe('s1');
-      // Stale tombstone should be dropped from remainingDeletions
-      expect(result.remainingDeletions.find(d => d.id === 's1')).toBeUndefined();
+      expect(result.merged).toHaveLength(0);
+      expect(result.remainingDeletions.map(d => d.id)).toEqual(['s1']);
     });
 
     test('local-only diff removed when not on server (server deletion)', async () => {
@@ -275,11 +271,22 @@ describe('sync-core.ts', () => {
       expect(result.merged).toHaveLength(1);
     });
 
-    test('stale tombstone dropped: server still has star a client tried to delete', async () => {
-      const star = makeStar({ diff_id: 'd1', p_index: 0 });
+    test('a star removed here stays removed until the server hears about it', async () => {
+      const star = makeStar({ diff_id: 'd1', p_index: 0, added_at: '2026-01-01T00:00:00Z' });
       const encrypted = await encryptData(star, password, salt);
       const pending = emptyPending();
-      pending.deletedStars = [tombstone('d1:0')];
+      pending.deletedStars = [{ id: 'd1:0', deletedAt: '2026-01-02T00:00:00Z' }];
+
+      const result = await decryptAndMergeStars([{ id: 'd1:0', encrypted_data: encrypted }], [], pending, password, salt);
+      expect(result.merged).toHaveLength(0);
+      expect(result.remainingDeletions).toHaveLength(1);
+    });
+
+    test('stale tombstone dropped: another device starred it again after we removed it', async () => {
+      const star = makeStar({ diff_id: 'd1', p_index: 0, added_at: '2026-01-03T00:00:00Z' });
+      const encrypted = await encryptData(star, password, salt);
+      const pending = emptyPending();
+      pending.deletedStars = [{ id: 'd1:0', deletedAt: '2026-01-02T00:00:00Z' }];
 
       const result = await decryptAndMergeStars(
         [{ id: 'd1:0', encrypted_data: encrypted }],

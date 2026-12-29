@@ -1,12 +1,12 @@
 import { browser } from '$app/environment';
 import { persist } from './persist.svelte';
 import { activeProfileId, profiles, getProfile, isDemoProfile, updateProfile as updateProfileBase } from './profiles.svelte';
-import { histories, getHistory, initHistoryForProfile, deleteHistoryForProfile } from './history.svelte';
-import { bookmarks, getStars, initStarsForProfile, deleteStarsForProfile, removeStarsForDiff, starId } from './stars.svelte';
-import { deleteTldrsForProfile, getTldrsAsArray, setTldrsFromArray, tldrKey } from './tldrs.svelte';
+import { histories, initHistoryForProfile, deleteHistoryForProfile } from './history.svelte';
+import { bookmarks, initStarsForProfile, deleteStarsForProfile, starId } from './stars.svelte';
+import { tldrs, deleteTldrsForProfile, getTldrsAsArray, setTldrsFromArray, tldrKey } from './tldrs.svelte';
 import { isGenerating, clearGenerationState, clearStageCache } from './ui.svelte';
 import { timeAgo } from '$lib/utils/time.svelte';
-import { ApiError } from '$lib/utils/api';
+import { ApiError, fetchJson } from '$lib/utils/api';
 import {
 	getSyncPassword,
 	setSyncPassword,
@@ -22,17 +22,18 @@ import {
 	shareProfile as shareProfileApi,
 	importProfile as importProfileApi,
 	uploadContent,
-	downloadContent,
+	fetchContent,
+	mergeContent,
+	settlePending,
+	buildProfileMetadata,
 	updatePassword as updatePasswordApi,
 	deleteProfileFromServer,
 	type PendingChanges,
 	type SyncStatus,
-	type Profile,
-	type Diff,
-	type Star,
-	type Tldr
+	type SyncSnapshot,
+	type Profile
 } from '$lib/utils/sync';
-import { fetchJson } from '$lib/utils/api';
+import { clearKeyCache } from '$lib/utils/crypto';
 
 // Persisted state
 const _pendingSync = persist<Record<string, PendingChanges>>('difflog-pending-sync', {});
@@ -135,6 +136,7 @@ export function restoreSessionPassword(): void {
 
 export function setCachedPassword(val: string | null): void {
 	_sessionPassword = val;
+	if (!val) clearKeyCache();
 	if (browser) {
 		setSyncPassword(val);
 	}
@@ -148,10 +150,7 @@ export function rememberPassword(password: string): void {
 }
 
 export function forgetPassword(): void {
-	_sessionPassword = null;
-	if (browser) {
-		setSyncPassword(null);
-	}
+	setCachedPassword(null);
 	if (activeProfileId.value) {
 		clearRememberedPassword(activeProfileId.value);
 	}
@@ -159,27 +158,16 @@ export function forgetPassword(): void {
 }
 
 // Pending sync management
-function getPendingSync(): PendingChanges | null {
-	if (!activeProfileId.value) return null;
-	if (!_pendingSync.value[activeProfileId.value]) {
-		_pendingSync.value = {
-			..._pendingSync.value,
-			[activeProfileId.value]: createEmptyPending()
-		};
-	}
-	return _pendingSync.value[activeProfileId.value];
+function pendingFor(profileId: string): PendingChanges {
+	return _pendingSync.value[profileId] ?? createEmptyPending();
 }
 
-function clearPendingSync(): void {
-	if (!activeProfileId.value) return;
-	_pendingSync.value = {
-		..._pendingSync.value,
-		[activeProfileId.value]: createEmptyPending()
-	};
+function setPending(profileId: string, pending: PendingChanges): void {
+	_pendingSync.value = { ..._pendingSync.value, [profileId]: pending };
 }
 
 export function hasPendingChanges(): boolean {
-	return checkPending(getPendingSync());
+	return activeProfileId.value ? checkPending(pendingFor(activeProfileId.value)) : false;
 }
 
 // Change tracking
@@ -188,44 +176,45 @@ function scheduleAutoSync(): void {
 	_autoSyncTimeout = setTimeout(() => autoSync(), 2000);
 }
 
-export function trackProfileModified(): void {
-	const pending = getPendingSync();
-	const profile = getProfile();
-	if (!pending || !profile?.syncedAt) return;
-	pending.profileModified = true;
-	_pendingSync.value = { ..._pendingSync.value };
+function trackFlag(flag: 'profileModified' | 'keysModified'): void {
+	const profileId = activeProfileId.value;
+	if (!profileId || !getProfile()?.syncedAt) return;
+	setPending(profileId, { ...pendingFor(profileId), [flag]: true });
 	scheduleAutoSync();
+}
+
+export function trackProfileModified(): void {
+	trackFlag('profileModified');
 }
 
 /**
  * Track a change to a diff, star, or TLDR for sync.
  */
-function trackItemChange(type: 'diff' | 'star' | 'tldr', action: 'modified' | 'deleted', id: string): void {
-	const profile = getProfile();
-	if (!activeProfileId.value || !profile?.syncedAt) return;
-	const pending = getPendingSync();
-	if (!pending) return;
-	_pendingSync.value = {
-		..._pendingSync.value,
-		[activeProfileId.value]: trackChange(pending, type, action, id)
-	};
+function trackItemChange(
+	type: 'diff' | 'star' | 'tldr',
+	action: 'modified' | 'deleted',
+	id: string,
+	profileId = activeProfileId.value
+): void {
+	if (!profileId || !profiles.value[profileId]?.syncedAt) return;
+	setPending(profileId, trackChange(pendingFor(profileId), type, action, id));
 	scheduleAutoSync();
 }
 
-export function trackModifiedDiff(id: string): void {
-	trackItemChange('diff', 'modified', id);
+export function trackModifiedDiff(id: string, profileId?: string): void {
+	trackItemChange('diff', 'modified', id, profileId);
 }
 
-export function trackDeletedDiff(id: string): void {
-	trackItemChange('diff', 'deleted', id);
+export function trackDeletedDiff(id: string, profileId?: string): void {
+	trackItemChange('diff', 'deleted', id, profileId);
 }
 
 export function trackModifiedStar(id: string): void {
 	trackItemChange('star', 'modified', id);
 }
 
-export function trackDeletedStar(id: string): void {
-	trackItemChange('star', 'deleted', id);
+export function trackDeletedStar(id: string, profileId?: string): void {
+	trackItemChange('star', 'deleted', id, profileId);
 }
 
 export function trackModifiedTldr(id: string): void {
@@ -238,12 +227,7 @@ export function trackDeletedTldr(id: string): void {
 
 // Track that API keys or provider selections changed
 export function trackKeysModified(): void {
-	const pending = getPendingSync();
-	const profile = getProfile();
-	if (!pending || !profile?.syncedAt) return;
-	pending.keysModified = true;
-	_pendingSync.value = { ..._pendingSync.value };
-	scheduleAutoSync();
+	trackFlag('keysModified');
 }
 
 // Update profile with sync tracking
@@ -256,259 +240,133 @@ export function updateProfile(updates: Partial<Profile>): void {
 		trackProfileModified();
 	}
 
-	const keysFields = ['apiKeys', 'providerSelections'];
+	const keysFields = ['apiKeys', 'providerSelections', 'modelSelections'];
 	const hasKeysChange = keysFields.some((field) => field in updates);
 	if (hasKeysChange) {
 		trackKeysModified();
 	}
 }
 
-// Sync status checking
-export async function checkSyncStatus(): Promise<void> {
-	_syncStatus = null;
-	const profile = getProfile();
-	if (!profile?.syncedAt || !activeProfileId.value) return;
+// Running syncs. Each one belongs to the profile that was active when it started,
+// which may not be the active one by the time it finishes.
 
-	const history = getHistory();
-	const stars = getStars();
-	const tldrs = getTldrsAsArray();
-	const password = getCachedPassword();
+let _queue: Promise<unknown> = Promise.resolve();
+let _running = 0;
 
-	const status = await checkStatus(
-		activeProfileId.value,
-		profile,
-		history,
-		stars,
-		tldrs,
-		password
-	);
-
-	// First-sync migration: if server has no TLDRs but we have local ones, mark them all
-	// as modified so they upload on the next sync.
-	if (status.exists && !status.tldrs_hash && tldrs.length > 0 && activeProfileId.value) {
-		const pending = getPendingSync();
-		if (pending) {
-			const existingIds = new Set(pending.modifiedTldrs);
-			const allIds = tldrs.map((t) => tldrKey(t.diff_id, t.p_index));
-			const merged = [...pending.modifiedTldrs];
-			for (const id of allIds) {
-				if (!existingIds.has(id)) merged.push(id);
-			}
-			if (merged.length !== pending.modifiedTldrs.length) {
-				_pendingSync.value = {
-					..._pendingSync.value,
-					[activeProfileId.value]: { ...pending, modifiedTldrs: merged }
-				};
-			}
-		}
-	}
-
-	const hasPending = hasPendingChanges();
-	_syncStatus = {
-		...status,
-		needsSync: status.needsSync || hasPending
-	};
-
-	if (!status.exists) {
-		const currentProfile = profiles.value[activeProfileId.value];
-		if (currentProfile?.syncedAt) {
-			profiles.value = {
-				...profiles.value,
-				[activeProfileId.value]: { ...currentProfile, syncedAt: null }
-			};
-		}
-	}
-
-	if ((status.needsSync || hasPending) && password) {
+/** Run one sync operation at a time, across tabs where the browser supports it. */
+function exclusive<T>(fn: () => Promise<T>): Promise<T> {
+	const run = async () => {
+		_running++;
+		_syncing = true;
+		_syncError = null;
 		try {
-			await syncContent(password);
-		} catch (e: unknown) {
-			handleSyncError(e);
+			return await fn();
+		} finally {
+			_syncing = --_running > 0;
 		}
-	}
+	};
+	const locks = browser ? navigator.locks : undefined;
+	const result = _queue.then(async (): Promise<T> => (locks ? await locks.request('difflog-sync', run) : run()));
+	_queue = result.catch(() => {});
+	return result;
 }
 
-// Upload content
-async function uploadContentInternal(password: string): Promise<{ uploaded: number }> {
-	const profile = getProfile();
-	if (!activeProfileId.value || !profile?.syncedAt) {
-		throw new Error('Profile not synced to server');
-	}
-
-	if (!hasPendingChanges()) {
-		return { uploaded: 0 };
-	}
-
-	_syncing = true;
-	_syncError = null;
-
-	try {
-		const history = getHistory();
-		const stars = getStars();
-		const tldrs = getTldrsAsArray();
-		const uploadedPending = getPendingSync() || createEmptyPending();
-
-		const result = await uploadContent(
-			activeProfileId.value,
-			profile,
-			history,
-			stars,
-			tldrs,
-			uploadedPending,
-			password
-		);
-
-		const profileUpdate: Partial<Profile> & { syncedAt: string } = {
-			syncedAt: new Date().toISOString(),
-			diffsHash: result.diffsHash,
-			starsHash: result.starsHash,
-			tldrsHash: result.tldrsHash
-		};
-		if (result.keysHash) {
-			profileUpdate.keysHash = result.keysHash;
-		}
-		updateProfileBase(profileUpdate);
-
-		const currentPending = getPendingSync() || createEmptyPending();
-		const uploadedDeletedDiffIds = new Set(uploadedPending.deletedDiffs.map((d) => d.id));
-		const uploadedDeletedStarIds = new Set(uploadedPending.deletedStars.map((d) => d.id));
-		const uploadedDeletedTldrIds = new Set(uploadedPending.deletedTldrs.map((d) => d.id));
-		_pendingSync.value = {
-			..._pendingSync.value,
-			[activeProfileId.value]: {
-				modifiedDiffs: currentPending.modifiedDiffs.filter((id) => !uploadedPending.modifiedDiffs.includes(id)),
-				modifiedStars: currentPending.modifiedStars.filter((id) => !uploadedPending.modifiedStars.includes(id)),
-				modifiedTldrs: currentPending.modifiedTldrs.filter((id) => !uploadedPending.modifiedTldrs.includes(id)),
-				deletedDiffs: currentPending.deletedDiffs.filter((d) => !uploadedDeletedDiffIds.has(d.id)),
-				deletedStars: currentPending.deletedStars.filter((d) => !uploadedDeletedStarIds.has(d.id)),
-				deletedTldrs: currentPending.deletedTldrs.filter((d) => !uploadedDeletedTldrIds.has(d.id)),
-				profileModified: currentPending.profileModified && !uploadedPending.profileModified,
-				keysModified: currentPending.keysModified && !uploadedPending.keysModified
-			}
-		};
-
-		_syncStatus = {
-			exists: true,
-			diffs_hash: result.diffsHash,
-			stars_hash: result.starsHash,
-			tldrs_hash: result.tldrsHash,
-			content_updated_at: new Date().toISOString()
-		};
-
-		return { uploaded: result.uploaded };
-	} finally {
-		_syncing = false;
-	}
+function syncedProfile(profileId: string | null): Profile {
+	const profile = profileId ? profiles.value[profileId] : null;
+	if (!profile?.syncedAt) throw new Error('Profile not synced to server');
+	return profile;
 }
 
-// Download content
-async function downloadContentInternal(password: string): Promise<{ downloaded: number }> {
-	const profile = getProfile();
-	if (!activeProfileId.value || !profile?.syncedAt) {
-		throw new Error('Profile not synced to server');
-	}
+function patchProfile(profileId: string, updates: Partial<Profile>): void {
+	const current = profiles.value[profileId];
+	if (current) profiles.value = { ...profiles.value, [profileId]: { ...current, ...updates } };
+}
 
-	_syncing = true;
-	_syncError = null;
+function snapshot(profileId: string): SyncSnapshot {
+	const profile = profiles.value[profileId];
+	return {
+		history: histories.value[profileId] ?? [],
+		stars: bookmarks.value[profileId] ?? [],
+		tldrs: getTldrsAsArray(profileId),
+		profile: JSON.stringify(buildProfileMetadata(profile)),
+		keys: JSON.stringify([profile.apiKeys, profile.providerSelections, profile.modelSelections, profile.migrations])
+	};
+}
 
-	try {
-		const history = getHistory();
-		const stars = getStars();
-		const tldrs = getTldrsAsArray();
-		const pending = getPendingSync() || createEmptyPending();
+/** The stored values a merge reads. If any was replaced, the merge has to be redone. */
+function storedRefs(profileId: string): unknown[] {
+	return [
+		histories.value[profileId],
+		bookmarks.value[profileId],
+		tldrs.value[profileId],
+		profiles.value[profileId],
+		_pendingSync.value[profileId]
+	];
+}
 
-		const result = await downloadContent(
-			activeProfileId.value,
-			profile,
-			history,
-			stars,
-			tldrs,
-			pending,
-			password,
-			profile.diffsHash as string | undefined,
-			profile.starsHash as string | undefined,
-			profile.tldrsHash as string | undefined
-		);
+async function download(profileId: string, password: string): Promise<number> {
+	const content = await fetchContent(profileId, syncedProfile(profileId), password);
 
-		histories.value = { ...histories.value, [activeProfileId.value]: result.diffs };
-		bookmarks.value = { ...bookmarks.value, [activeProfileId.value]: result.stars };
-		setTldrsFromArray(activeProfileId.value, result.tldrs);
+	for (;;) {
+		const refs = storedRefs(profileId);
+		const profile = syncedProfile(profileId);
+		const result = await mergeContent(content, profile, snapshot(profileId), pendingFor(profileId), password);
 
-		if (result.profileUpdates && activeProfileId.value) {
-			const current = profiles.value[activeProfileId.value];
-			profiles.value = {
-				...profiles.value,
-				[activeProfileId.value]: { ...current, ...result.profileUpdates }
-			};
-		}
+		// The user may have starred, deleted or generated something while that ran
+		syncedProfile(profileId);
+		const now = storedRefs(profileId);
+		if (refs.some((ref, i) => ref !== now[i])) continue;
 
-		const downloadProfileUpdate: Record<string, unknown> = {
+		histories.value = { ...histories.value, [profileId]: result.diffs };
+		bookmarks.value = { ...bookmarks.value, [profileId]: result.stars };
+		setTldrsFromArray(profileId, result.tldrs);
+		patchProfile(profileId, {
+			...result.profileUpdates,
 			syncedAt: new Date().toISOString(),
 			salt: result.salt,
 			diffsHash: result.diffsHash,
 			starsHash: result.starsHash,
-			tldrsHash: result.tldrsHash
-		};
-		if (result.keysHash) {
-			downloadProfileUpdate.keysHash = result.keysHash;
-		}
-		updateProfileBase(downloadProfileUpdate as Partial<Profile>);
-
-		if (activeProfileId.value) {
-			_pendingSync.value = {
-				..._pendingSync.value,
-				[activeProfileId.value]: result.remainingPending
-			};
-		}
-
-		// If decryption errors occurred, mark all local diffs/stars/tldrs as pending
-		// so the next upload re-encrypts everything with the correct salt
-		if (result.decryptionErrors > 0 && activeProfileId.value) {
-			console.warn(`${result.decryptionErrors} item(s) failed to decrypt — scheduling full re-upload`);
-			const currentHistory = result.diffs;
-			const currentStars = result.stars;
-			const currentTldrs = result.tldrs;
-			_pendingSync.value = {
-				..._pendingSync.value,
-				[activeProfileId.value]: {
-					modifiedDiffs: currentHistory.map((d: Diff) => d.id),
-					modifiedStars: currentStars.map((s: Star) => starId(s)),
-					modifiedTldrs: currentTldrs.map((t: Tldr) => tldrKey(t.diff_id, t.p_index)),
-					deletedDiffs: [],
-					deletedStars: [],
-					deletedTldrs: [],
-				}
-			};
-		}
-
-		_syncStatus = {
-			exists: true,
-			diffs_hash: result.diffsHash,
-			stars_hash: result.starsHash,
-			tldrs_hash: result.tldrsHash,
-			content_updated_at: new Date().toISOString()
-		};
-
-		return { downloaded: result.downloaded };
-	} finally {
-		_syncing = false;
+			tldrsHash: result.tldrsHash,
+			keysHash: result.keysHash
+		});
+		setPending(profileId, result.remainingPending);
+		return result.downloaded;
 	}
+}
+
+async function upload(profileId: string, password: string): Promise<number> {
+	const profile = syncedProfile(profileId);
+	const pending = pendingFor(profileId);
+	if (!checkPending(pending)) return 0;
+
+	const before = snapshot(profileId);
+	const result = await uploadContent(
+		profileId, profile, before.history, before.stars, before.tldrs, pending, password
+	);
+
+	if (!profiles.value[profileId]) return result.uploaded; // removed meanwhile
+	patchProfile(profileId, {
+		syncedAt: new Date().toISOString(),
+		diffsHash: result.diffsHash,
+		starsHash: result.starsHash,
+		tldrsHash: result.tldrsHash,
+		...(result.keysHash && { keysHash: result.keysHash })
+	});
+	setPending(
+		profileId,
+		settlePending(pending, before, pendingFor(profileId), snapshot(profileId), result.rejected)
+	);
+	return result.uploaded;
 }
 
 // Refresh passwordSalt from server (unauthenticated endpoint)
 // Returns true if the salt was updated
-async function refreshPasswordSalt(): Promise<boolean> {
-	if (!activeProfileId.value) return false;
+async function refreshPasswordSalt(profileId: string): Promise<boolean> {
 	try {
-		const shareData = await fetchJson<{ password_salt?: string }>(
-			`/api/share/${activeProfileId.value}`
-		);
-		if (shareData.password_salt) {
-			const profile = getProfile();
-			if (profile && shareData.password_salt !== profile.passwordSalt) {
-				updateProfileBase({ passwordSalt: shareData.password_salt });
-				return true;
-			}
+		const shareData = await fetchJson<{ password_salt?: string }>(`/api/share/${profileId}`);
+		if (shareData.password_salt && shareData.password_salt !== profiles.value[profileId]?.passwordSalt) {
+			patchProfile(profileId, { passwordSalt: shareData.password_salt });
+			return true;
 		}
 	} catch {
 		// Share endpoint may fail if profile was deleted; ignore
@@ -516,44 +374,70 @@ async function refreshPasswordSalt(): Promise<boolean> {
 	return false;
 }
 
-// Full sync
-export async function syncContent(password: string): Promise<{ uploaded: number; downloaded: number; status: 'synced' | 'uploaded' | 'downloaded' }> {
-	const profile = getProfile();
-	if (!activeProfileId.value || !profile?.syncedAt) {
-		throw new Error('Profile not synced to server');
-	}
+/** Download, then upload. Starts over if another device uploads in between. */
+async function syncProfile(profileId: string, password: string): Promise<{ uploaded: number; downloaded: number }> {
+	let downloaded = 0;
+	let saltChecked = false;
 
-	let downloadResult: { downloaded: number };
-	try {
-		downloadResult = await downloadContentInternal(password);
-	} catch (e: unknown) {
-		// If 401, the passwordSalt may have changed (password was updated on another device).
-		// Fetch the current salt from the server and retry once.
-		if (e instanceof ApiError && e.status === 401) {
-			const updated = await refreshPasswordSalt();
-			if (updated) {
-				downloadResult = await downloadContentInternal(password);
-			} else {
-				throw e;
+	for (let attempt = 1; ; attempt++) {
+		try {
+			downloaded += await download(profileId, password);
+			const uploaded = await upload(profileId, password);
+			if (activeProfileId.value === profileId) {
+				_syncStatus = { exists: true, needsSync: false, content_updated_at: new Date().toISOString() };
 			}
-		} else {
+			return { uploaded, downloaded };
+		} catch (e: unknown) {
+			if (!(e instanceof ApiError)) throw e;
+			if (e.status === 409 && attempt < 4) continue;
+			// The password was changed on another device, so its salt is different now
+			if (e.status === 401 && !saltChecked) {
+				saltChecked = true;
+				if (await refreshPasswordSalt(profileId)) continue;
+			}
 			throw e;
 		}
 	}
+}
 
-	const uploadResult = await uploadContentInternal(password);
+// Sync status checking
+export async function checkSyncStatus(): Promise<void> {
+	_syncStatus = null;
+	const profileId = activeProfileId.value;
+	const profile = getProfile();
+	if (!profileId || !profile?.syncedAt) return;
 
-	setCachedPassword(password);
+	const password = getCachedPassword();
+	const status = await checkStatus(profileId, profile);
+
+	if (!status.exists) patchProfile(profileId, { syncedAt: null });
+	if (activeProfileId.value !== profileId) return;
+
+	const needsSync = !!status.needsSync || (status.exists && checkPending(pendingFor(profileId)));
+	_syncStatus = { ...status, needsSync };
+
+	if (needsSync && password) {
+		try {
+			await exclusive(() => syncProfile(profileId, password));
+		} catch (e: unknown) {
+			handleSyncError(e, profileId);
+		}
+	}
+}
+
+// Full sync
+export async function syncContent(password: string): Promise<{ uploaded: number; downloaded: number; status: 'synced' | 'uploaded' | 'downloaded' }> {
+	const profileId = activeProfileId.value;
+	syncedProfile(profileId);
+
+	const { uploaded, downloaded } = await exclusive(() => syncProfile(profileId!, password));
+	if (activeProfileId.value === profileId) setCachedPassword(password);
 
 	let status: 'synced' | 'uploaded' | 'downloaded' = 'synced';
-	if (uploadResult.uploaded > 0 && downloadResult.downloaded === 0) status = 'uploaded';
-	else if (downloadResult.downloaded > 0 && uploadResult.uploaded === 0) status = 'downloaded';
+	if (uploaded > 0 && downloaded === 0) status = 'uploaded';
+	else if (downloaded > 0 && uploaded === 0) status = 'downloaded';
 
-	return {
-		uploaded: uploadResult.uploaded,
-		downloaded: downloadResult.downloaded,
-		status
-	};
+	return { uploaded, downloaded, status };
 }
 
 // Auto sync
@@ -563,148 +447,122 @@ export async function autoSync(): Promise<void> {
 		_autoSyncTimeout = null;
 	}
 
+	const profileId = activeProfileId.value;
 	const password = getCachedPassword();
-	const profile = getProfile();
-	if (!password || !profile?.syncedAt) return;
-	if (_syncing) return;
+	if (!profileId || !password || !getProfile()?.syncedAt) return;
 
 	try {
-		try {
-			await downloadContentInternal(password);
-		} catch (e: unknown) {
-			if (e instanceof ApiError && e.status === 401) {
-				const updated = await refreshPasswordSalt();
-				if (updated) {
-					await downloadContentInternal(password);
-				} else {
-					throw e;
-				}
-			} else {
-				throw e;
-			}
-		}
-		if (hasPendingChanges()) {
-			await uploadContentInternal(password);
-		}
+		await exclusive(() => syncProfile(profileId, password));
 	} catch (e: unknown) {
-		handleSyncError(e);
+		handleSyncError(e, profileId);
 	}
 }
 
 // Share profile
 export async function shareProfile(password: string): Promise<string> {
+	const profileId = activeProfileId.value;
 	const profile = getProfile();
-	if (!activeProfileId.value || !profile) throw new Error('No active profile');
+	if (!profileId || !profile) throw new Error('No active profile');
 	if (isDemoProfile()) throw new Error('Demo profiles cannot be synced. Add a real API key first.');
 
-	const { passwordSalt, salt } = await shareProfileApi(activeProfileId.value, profile, password);
+	await exclusive(async () => {
+		const { passwordSalt, salt, keysHash } = await shareProfileApi(profileId, profile, password);
 
-	updateProfileBase({ salt, passwordSalt });
-	setCachedPassword(password);
+		patchProfile(profileId, {
+			salt,
+			passwordSalt,
+			keysHash,
+			diffsHash: undefined,
+			starsHash: undefined,
+			tldrsHash: undefined,
+			syncedAt: new Date().toISOString()
+		});
+		if (activeProfileId.value === profileId) setCachedPassword(password);
 
-	const history = getHistory();
-	const stars = getStars();
-	const tldrs = getTldrsAsArray();
-	if (history.length > 0 || stars.length > 0 || tldrs.length > 0) {
-		const allDiffIds = history.map((d: Diff) => d.id);
-		const allStarIds = stars.map((s: Star) => starId(s));
-		const allTldrIds = tldrs.map((t: Tldr) => tldrKey(t.diff_id, t.p_index));
-		_pendingSync.value = {
-			..._pendingSync.value,
-			[activeProfileId.value]: {
-				modifiedDiffs: allDiffIds,
-				modifiedStars: allStarIds,
-				modifiedTldrs: allTldrIds,
-				deletedDiffs: [],
-				deletedStars: [],
-				deletedTldrs: []
-			}
-		};
+		const { history, stars, tldrs } = snapshot(profileId);
+		setPending(profileId, {
+			...createEmptyPending(),
+			modifiedDiffs: history.map((d) => d.id),
+			modifiedStars: stars.map((s) => starId(s)),
+			modifiedTldrs: tldrs.map((t) => tldrKey(t.diff_id, t.p_index))
+		});
 
+		// The profile is shared either way. Anything not uploaded stays pending.
 		try {
-			await uploadContentInternal(password);
+			await upload(profileId, password);
 		} catch (e) {
-			console.error('Failed to upload content during share:', e);
+			handleSyncError(e, profileId);
 		}
-	}
+	});
 
-	return activeProfileId.value;
+	return profileId;
 }
 
 // Import profile
 export async function importProfile(id: string, password: string): Promise<void> {
 	const { profile: importedProfile } = await importProfileApi(id, password);
+	const profileId = importedProfile.id;
 
-	profiles.value = { ...profiles.value, [id]: importedProfile };
-	initHistoryForProfile(id);
-	initStarsForProfile(id);
-	activeProfileId.value = id;
+	flushAutoSync();
+	profiles.value = { ...profiles.value, [profileId]: importedProfile };
+	initHistoryForProfile(profileId);
+	initStarsForProfile(profileId);
+	activeProfileId.value = profileId;
 	setCachedPassword(password);
 
 	try {
-		await downloadContentInternal(password);
-	} catch {
-		// Content download is non-critical on import
+		await exclusive(() => syncProfile(profileId, password));
+	} catch (e) {
+		// The profile itself is imported. Its content comes with the next sync.
+		handleSyncError(e, profileId);
 	}
 }
 
 // Update password
 export async function updatePasswordSync(oldPassword: string, newPassword: string): Promise<void> {
-	const profile = getProfile();
-	if (!activeProfileId.value || !profile) {
-		throw new Error('No active profile');
-	}
-	if (!profile.syncedAt) {
-		throw new Error('Profile not synced to server');
-	}
-	if (_syncing) {
-		throw new Error('Sync in progress, please wait');
-	}
+	const profileId = activeProfileId.value;
+	syncedProfile(profileId);
 
-	_syncing = true;
-	_syncError = null;
-
-	try {
-		const history = getHistory();
-		const stars = getStars();
-		const tldrs = getTldrsAsArray();
-		const { passwordSalt, salt } = await updatePasswordApi(
-			activeProfileId.value,
-			profile,
-			history,
-			stars,
-			tldrs,
-			oldPassword,
-			newPassword
+	await exclusive(async () => {
+		const { passwordSalt, salt, failed } = await updatePasswordApi(
+			profileId!, syncedProfile(profileId), oldPassword, newPassword
 		);
 
-		updateProfileBase({ salt, passwordSalt });
-		setCachedPassword(newPassword);
-		clearPendingSync();
-		updateProfileBase({ syncedAt: new Date().toISOString() });
-	} finally {
-		_syncing = false;
-	}
+		patchProfile(profileId!, { salt, passwordSalt });
+		if (hasRememberedPassword(profileId!)) setRememberedPassword(profileId!, newPassword);
+		_rememberedVersion++;
+		if (activeProfileId.value === profileId) setCachedPassword(newPassword);
+
+		// Rows the server had but nobody could read are gone now. Send any copies we have.
+		const local = snapshot(profileId!);
+		const pending = pendingFor(profileId!);
+		const restore = (modified: string[], ids: string[], have: string[]) =>
+			[...new Set([...modified, ...ids.filter((id) => have.includes(id))])];
+		setPending(profileId!, {
+			...pending,
+			modifiedDiffs: restore(pending.modifiedDiffs, failed.diffs, local.history.map((d) => d.id)),
+			modifiedStars: restore(pending.modifiedStars, failed.stars, local.stars.map((s) => starId(s))),
+			modifiedTldrs: restore(pending.modifiedTldrs, failed.tldrs, local.tldrs.map((t) => tldrKey(t.diff_id, t.p_index)))
+		});
+	});
 }
 
 // Error handling helper
-function handleSyncError(e: unknown): void {
+function handleSyncError(e: unknown, profileId: string): void {
 	console.error('Sync error:', e);
-	if (e instanceof ApiError && e.status === 401) {
-		_sessionPassword = null;
-		if (browser) {
-			setSyncPassword(null);
-		}
-		if (activeProfileId.value) {
-			clearRememberedPassword(activeProfileId.value);
-		}
+	const unauthorized = e instanceof ApiError && e.status === 401;
+	if (unauthorized) {
+		clearRememberedPassword(profileId);
 		_rememberedVersion++;
-		_syncError = 'Invalid password';
-	} else if (e instanceof ApiError && e.status === 429) {
-		_syncError = e.message;
-	} else {
-		_syncError = e instanceof Error ? e.message : 'Sync failed';
 	}
+	if (activeProfileId.value !== profileId) return;
+	if (unauthorized) setCachedPassword(null);
+	_syncError = unauthorized ? 'Invalid password' : e instanceof Error ? e.message : 'Sync failed';
+}
+
+/** Start a waiting auto sync now, while its profile and password are still the active ones. */
+function flushAutoSync(): void {
+	if (_autoSyncTimeout) void autoSync();
 }
 
 // Switch profile (clears password, then restores from remembered if available)
@@ -713,8 +571,10 @@ export function switchProfileWithSync(id: string): boolean {
 	if (!profiles.value[id]) return false;
 	if (isGenerating()) return false;
 
+	flushAutoSync();
 	clearGenerationState();
 	clearStageCache();
+	_syncError = null;
 	setCachedPassword(null);
 	activeProfileId.value = id;
 	restoreSessionPassword();
@@ -731,38 +591,43 @@ export function deleteProfileWithSync(id: string): void {
 	deleteStarsForProfile(id);
 	deleteTldrsForProfile(id);
 	clearRememberedPassword(id);
+	const { [id]: _pending, ...otherPending } = _pendingSync.value;
+	_pendingSync.value = otherPending;
 
 	if (activeProfileId.value === id) {
+		// The cached password belonged to the deleted profile
+		setCachedPassword(null);
 		const remaining = Object.keys(profiles.value);
 		activeProfileId.value = remaining.length > 0 ? remaining[0] : null;
+		restoreSessionPassword();
 	}
 }
 
 // Remove profile from server (revert to local-only)
 export async function removeFromServer(password: string): Promise<void> {
-	const profile = getProfile();
-	if (!activeProfileId.value || !profile?.syncedAt) {
-		throw new Error('Profile not synced to server');
-	}
-	if (!profile.passwordSalt) {
-		throw new Error('Profile missing password data');
-	}
+	const profileId = activeProfileId.value;
+	syncedProfile(profileId);
 
-	await deleteProfileFromServer(activeProfileId.value, password, profile.passwordSalt);
+	await exclusive(async () => {
+		const { passwordSalt } = syncedProfile(profileId);
+		if (!passwordSalt) throw new Error('Profile missing password data');
+		await deleteProfileFromServer(profileId!, password, passwordSalt);
 
-	// Clear sync state locally (keep profile data, just mark as local-only)
-	updateProfileBase({
-		syncedAt: null,
-		passwordSalt: undefined,
-		salt: undefined,
-		diffsHash: undefined,
-		starsHash: undefined,
-		tldrsHash: undefined,
-		keysHash: undefined
+		// Clear sync state locally (keep profile data, just mark as local-only)
+		patchProfile(profileId!, {
+			syncedAt: null,
+			passwordSalt: undefined,
+			salt: undefined,
+			diffsHash: undefined,
+			starsHash: undefined,
+			tldrsHash: undefined,
+			keysHash: undefined
+		});
+		if (activeProfileId.value === profileId) setCachedPassword(null);
+		clearRememberedPassword(profileId!);
+		_rememberedVersion++;
+		setPending(profileId!, createEmptyPending());
 	});
-	setCachedPassword(null);
-	clearRememberedPassword(activeProfileId.value);
-	clearPendingSync();
 }
 
 // Sync if stale (for visibility change)

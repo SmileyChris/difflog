@@ -25,9 +25,9 @@ export function getStarCountLabel(): string {
 }
 
 // Internal helper
-function setStars(val: Star[]): void {
-	if (activeProfileId.value) {
-		_bookmarks.value = { ..._bookmarks.value, [activeProfileId.value]: val };
+function setStars(val: Star[], profileId = activeProfileId.value): void {
+	if (profileId) {
+		_bookmarks.value = { ..._bookmarks.value, [profileId]: val };
 	}
 }
 
@@ -42,10 +42,10 @@ export function removeStarBase(diffId: string, pIndex: number): void {
 	setStars(stars.filter((s: Star) => !(s.diff_id === diffId && s.p_index === pIndex)));
 }
 
-export function removeStarsForDiff(diffId: string): Star[] {
-	const stars = getStars();
+export function removeStarsForDiff(diffId: string, profileId = activeProfileId.value): Star[] {
+	const stars = profileId ? _bookmarks.value[profileId] ?? [] : [];
 	const toRemove = stars.filter((s: Star) => s.diff_id === diffId);
-	setStars(stars.filter((s: Star) => s.diff_id !== diffId));
+	setStars(stars.filter((s: Star) => s.diff_id !== diffId), profileId);
 	return toRemove;
 }
 

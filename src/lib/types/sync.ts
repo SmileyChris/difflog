@@ -117,12 +117,7 @@ export interface SyncStatus {
   keys_hash?: string;
   content_updated_at?: string;
   error?: string;
-  localDiffsHash?: string | null;
-  localStarsHash?: string | null;
-  localTldrsHash?: string | null;
-  localKeysHash?: string | null;
   needsSync?: boolean;
-  hasPassword?: boolean;
 }
 
 export interface SyncResult {

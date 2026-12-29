@@ -69,29 +69,35 @@ export async function encryptDiffs(
   return result;
 }
 
+export interface MergeResult<T> {
+  merged: T[];
+  downloaded: number;
+  errors: number;
+  /** Server rows that couldn't be decrypted. Any local copy is kept. */
+  failedIds: string[];
+  remainingDeletions: PendingDeletion[];
+}
+
 /** Decrypt server diffs (public/private detection), merge with local respecting pending changes.
- *  Also reconciles stale tombstones: if the server has a diff that the client has pending-deleted,
- *  the client's tombstone is stale (the server would have honored any earlier client delete), so
- *  we drop it from `remainingDeletions` and accept the server's diff. Diffs don't have their own
- *  `updated_at` in the encrypted payload, so presence-on-server is treated as newer than the
- *  tombstone — the client would only have a tombstone older than this server entry if another
- *  device wrote the entry after our delete. */
+ *  A diff pending deletion here is still on the server until the next upload, so it is
+ *  left out and its tombstone kept. */
 export async function decryptAndMergeDiffs(
   serverDiffs: { id: string; encrypted_data: string }[],
   localDiffs: Diff[],
   pending: PendingChanges,
   password: string,
   salt: string
-): Promise<{ merged: Diff[]; downloaded: number; errors: number; remainingDeletions: PendingDeletion[] }> {
+): Promise<MergeResult<Diff>> {
   const pendingDeletedDiffsSet = deletedIdSet(pending.deletedDiffs);
   const pendingModifiedDiffs = new Set(pending.modifiedDiffs);
   const serverDiffIds = new Set<string>();
-  const staleTombstones = new Set<string>();
+  const failedIds: string[] = [];
   let merged = [...localDiffs];
   let downloaded = 0;
-  let errors = 0;
 
   for (const encryptedDiff of serverDiffs) {
+    serverDiffIds.add(encryptedDiff.id);
+    if (pendingDeletedDiffsSet.has(encryptedDiff.id)) continue;
     try {
       let diff: Diff;
       if (encryptedDiff.encrypted_data.startsWith('{')) {
@@ -100,21 +106,6 @@ export async function decryptAndMergeDiffs(
       } else {
         diff = await decryptData(encryptedDiff.encrypted_data, password, salt) as Diff;
         diff.isPublic = false;
-      }
-      serverDiffIds.add(encryptedDiff.id);
-
-      // Stale tombstone reconciliation: server has this diff but client marked it deleted.
-      // Server wins — drop the tombstone and accept the server's diff.
-      if (pendingDeletedDiffsSet.has(encryptedDiff.id)) {
-        staleTombstones.add(encryptedDiff.id);
-        const existingIdx = merged.findIndex(d => d.id === encryptedDiff.id);
-        if (existingIdx === -1) {
-          merged.push(diff);
-          downloaded++;
-        } else {
-          merged[existingIdx] = { ...merged[existingIdx], isPublic: diff.isPublic };
-        }
-        continue;
       }
 
       const existingIdx = merged.findIndex(d => d.id === encryptedDiff.id);
@@ -126,7 +117,7 @@ export async function decryptAndMergeDiffs(
         merged[existingIdx] = { ...merged[existingIdx], isPublic: diff.isPublic };
       }
     } catch {
-      errors++;
+      failedIds.push(encryptedDiff.id);
     }
   }
 
@@ -135,9 +126,7 @@ export async function decryptAndMergeDiffs(
     serverDiffIds.has(d.id) || pendingDeletedDiffsSet.has(d.id) || pendingModifiedDiffs.has(d.id)
   );
 
-  const remainingDeletions = pending.deletedDiffs.filter(d => !staleTombstones.has(d.id));
-
-  return { merged, downloaded, errors, remainingDeletions };
+  return { merged, downloaded, errors: failedIds.length, failedIds, remainingDeletions: pending.deletedDiffs };
 }
 
 /** Encrypt stars that are in the pending-modified set (or all stars if modifiedIds is null). */
@@ -164,38 +153,32 @@ export async function computeStarsHash(stars: Star[]): Promise<string> {
 }
 
 /** Decrypt server stars, merge with local respecting pending changes.
- *  Stars don't carry an updated_at in their payload — if a server star exists despite a pending
- *  tombstone, another device must have re-created it after our delete, so the tombstone is stale
- *  and we accept the server's star. */
+ *  A star pending deletion here stays deleted, unless another device added it back after
+ *  our deletion. */
 export async function decryptAndMergeStars(
   serverStars: { id: string; encrypted_data: string }[],
   localStars: Star[],
   pending: PendingChanges,
   password: string,
   salt: string
-): Promise<{ merged: Star[]; downloaded: number; errors: number; remainingDeletions: PendingDeletion[] }> {
+): Promise<MergeResult<Star>> {
   const pendingDeletedStarsSet = deletedIdSet(pending.deletedStars);
   const pendingModifiedStars = new Set(pending.modifiedStars);
   const serverStarIds = new Set<string>();
+  const failedIds: string[] = [];
   const staleTombstones = new Set<string>();
   let merged = [...localStars];
   let downloaded = 0;
-  let errors = 0;
 
   for (const encryptedStar of serverStars) {
+    serverStarIds.add(encryptedStar.id);
     try {
       const star = await decryptData(encryptedStar.encrypted_data, password, salt) as Star;
-      serverStarIds.add(encryptedStar.id);
 
-      if (pendingDeletedStarsSet.has(encryptedStar.id)) {
-        // Stale tombstone: server has this star, accept it and drop the tombstone
+      const deletedAt = findDeletedAt(pending.deletedStars, encryptedStar.id);
+      if (deletedAt) {
+        if (!(star.added_at > deletedAt)) continue;
         staleTombstones.add(encryptedStar.id);
-        const existingIdx = merged.findIndex(s => starId(s) === encryptedStar.id);
-        if (existingIdx === -1) {
-          merged.push(star);
-          downloaded++;
-        }
-        continue;
       }
 
       const existingIdx = merged.findIndex(s => starId(s) === encryptedStar.id);
@@ -204,27 +187,19 @@ export async function decryptAndMergeStars(
         downloaded++;
       }
     } catch {
-      errors++;
+      failedIds.push(encryptedStar.id);
     }
   }
 
   // Remove stars deleted on server (keep pending-deleted and pending-modified as-is)
-  const beforeCount = merged.length;
   merged = merged.filter(s => {
     const id = starId(s);
-    const keep = serverStarIds.has(id) || pendingDeletedStarsSet.has(id) || pendingModifiedStars.has(id);
-    if (!keep) {
-      console.warn(`[Sync] Dropping local star ${id} — not on server (${serverStarIds.size} server stars), not in pending modified (${pendingModifiedStars.size}), not in pending deleted (${pendingDeletedStarsSet.size})`);
-    }
-    return keep;
+    return serverStarIds.has(id) || pendingDeletedStarsSet.has(id) || pendingModifiedStars.has(id);
   });
-  if (merged.length < beforeCount) {
-    console.warn(`[Sync] Star merge: ${beforeCount} → ${merged.length} (dropped ${beforeCount - merged.length}). Server stars: [${[...serverStarIds].join(', ')}], Pending modified: [${[...pendingModifiedStars].join(', ')}]`);
-  }
 
   const remainingDeletions = pending.deletedStars.filter(d => !staleTombstones.has(d.id));
 
-  return { merged, downloaded, errors, remainingDeletions };
+  return { merged, downloaded, errors: failedIds.length, failedIds, remainingDeletions };
 }
 
 /** Encrypt TLDRs that are in the pending-modified set (or all TLDRs if modifiedIds is null). */
@@ -260,19 +235,19 @@ export async function decryptAndMergeTldrs(
   pending: PendingChanges,
   password: string,
   salt: string
-): Promise<{ merged: Tldr[]; downloaded: number; errors: number; remainingDeletions: PendingDeletion[] }> {
+): Promise<MergeResult<Tldr>> {
   const pendingDeletedTldrsSet = deletedIdSet(pending.deletedTldrs);
   const pendingModifiedTldrs = new Set(pending.modifiedTldrs);
   const serverTldrIds = new Set<string>();
+  const failedIds: string[] = [];
   const staleTombstones = new Set<string>();
   let merged = [...localTldrs];
   let downloaded = 0;
-  let errors = 0;
 
   for (const encryptedTldr of serverTldrs) {
+    serverTldrIds.add(encryptedTldr.id);
     try {
       const tldr = await decryptData(encryptedTldr.encrypted_data, password, salt) as Tldr;
-      serverTldrIds.add(encryptedTldr.id);
       const serverUpdatedAt = tldr.updated_at || tldr.created_at || '';
 
       if (pendingDeletedTldrsSet.has(encryptedTldr.id)) {
@@ -307,7 +282,7 @@ export async function decryptAndMergeTldrs(
         }
       }
     } catch {
-      errors++;
+      failedIds.push(encryptedTldr.id);
     }
   }
 
@@ -319,7 +294,87 @@ export async function decryptAndMergeTldrs(
 
   const remainingDeletions = pending.deletedTldrs.filter(d => !staleTombstones.has(d.id));
 
-  return { merged, downloaded, errors, remainingDeletions };
+  return { merged, downloaded, errors: failedIds.length, failedIds, remainingDeletions };
+}
+
+/**
+ * Re-encrypt rows for a new password. Works on the server's own copy, so nothing
+ * another device added is lost. Public diffs are plaintext and pass through.
+ * Rows that can't be read are left out: the new password wouldn't open them either.
+ */
+export async function reencryptItems(
+  items: { id: string; encrypted_data: string }[],
+  from: { password: string; salt: string },
+  to: { password: string; salt: string }
+): Promise<{ items: { id: string; encrypted_data: string }[]; failedIds: string[] }> {
+  const result: { id: string; encrypted_data: string }[] = [];
+  const failedIds: string[] = [];
+  for (const { id, encrypted_data } of items) {
+    if (encrypted_data.startsWith('{')) {
+      result.push({ id, encrypted_data });
+      continue;
+    }
+    try {
+      const data = await decryptData(encrypted_data, from.password, from.salt);
+      result.push({ id, encrypted_data: await encryptData(data, to.password, to.salt) });
+    } catch {
+      failedIds.push(id);
+    }
+  }
+  return { items: result, failedIds };
+}
+
+/** Content an upload was made from, or what it looks like now. */
+export interface SyncSnapshot {
+  history: Diff[];
+  stars: Star[];
+  tldrs: Tldr[];
+  /** Serialised profile details and key settings */
+  profile: string;
+  keys: string;
+}
+
+/**
+ * What is still pending after an upload. An item is done only if it is the same now
+ * as when it was sent: anything changed while the request was running stays pending.
+ */
+export function settlePending(
+  uploaded: PendingChanges,
+  before: SyncSnapshot,
+  current: PendingChanges,
+  after: SyncSnapshot,
+  rejected: { diffs: string[]; stars: string[]; tldrs: string[] }
+): PendingChanges {
+  const modified = <T>(sent: string[], now: string[], old: T[], latest: T[], idOf: (item: T) => string, refused: string[]) => {
+    const wasSent = new Set(sent);
+    const find = (items: T[], id: string) => JSON.stringify(items.find(item => idOf(item) === id));
+    return now.filter(id => !wasSent.has(id) || refused.includes(id) || find(old, id) !== find(latest, id));
+  };
+  const deleted = (sent: PendingDeletion[], now: PendingDeletion[]) =>
+    now.filter(d => !sent.some(s => s.id === d.id && s.deletedAt === d.deletedAt));
+
+  return {
+    modifiedDiffs: modified(uploaded.modifiedDiffs, current.modifiedDiffs, before.history, after.history, d => d.id, rejected.diffs),
+    modifiedStars: modified(uploaded.modifiedStars, current.modifiedStars, before.stars, after.stars, s => starId(s), rejected.stars),
+    modifiedTldrs: modified(uploaded.modifiedTldrs, current.modifiedTldrs, before.tldrs, after.tldrs, t => tldrId(t), rejected.tldrs),
+    deletedDiffs: deleted(uploaded.deletedDiffs, current.deletedDiffs),
+    deletedStars: deleted(uploaded.deletedStars, current.deletedStars),
+    deletedTldrs: deleted(uploaded.deletedTldrs, current.deletedTldrs),
+    profileModified: !!current.profileModified && !(uploaded.profileModified && before.profile === after.profile),
+    keysModified: !!current.keysModified && !(uploaded.keysModified && before.keys === after.keys)
+  };
+}
+
+/** Most diffs kept per profile, not counting older ones with stars on them. */
+export const MAX_DIFFS = 50;
+
+/** Split a newest-first history into what to keep and what has aged out. */
+export function capHistory(history: Diff[], stars: Star[]): { kept: Diff[]; evicted: Diff[] } {
+  const starred = new Set(stars.map(s => s.diff_id));
+  const kept: Diff[] = [];
+  const evicted: Diff[] = [];
+  history.forEach((diff, i) => (i < MAX_DIFFS || starred.has(diff.id) ? kept : evicted).push(diff));
+  return { kept, evicted };
 }
 
 /** Decrypt an encrypted keys blob, handling new and legacy formats.
@@ -370,6 +425,10 @@ export function inferProviderSelections(apiKeys: Record<string, string>): Provid
     selections.search = 'anthropic';
     selections.curation = 'anthropic';
     selections.synthesis = 'anthropic';
+  } else if (apiKeys.openai) {
+    selections.search = 'openai';
+    selections.curation = 'openai';
+    selections.synthesis = 'openai';
   } else if (apiKeys.deepseek) {
     selections.curation = 'deepseek';
     selections.synthesis = 'deepseek';
@@ -409,6 +468,8 @@ export function buildProfileMetadata(profile: ProfileCore): {
 /** Construct the sync POST body. */
 export function buildSyncPayload(opts: {
   passwordHash: string;
+  /** Server hashes these changes are based on */
+  base?: { diffs_hash?: string | null; stars_hash?: string | null; tldrs_hash?: string | null };
   diffs: { id: string; encrypted_data: string }[];
   deletedDiffIds: string[];
   diffsHash: string;
@@ -424,6 +485,7 @@ export function buildSyncPayload(opts: {
 }): Record<string, unknown> {
   return {
     password_hash: opts.passwordHash,
+    base: opts.base,
     diffs: opts.diffs,
     stars: opts.stars || [],
     tldrs: opts.tldrs || [],

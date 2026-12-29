@@ -1,9 +1,11 @@
-import { getProfile, saveProfile, getSession, getDiffs, saveDiffs, trackDiffModified, trackDiffDeleted, getApiKeys } from '../config';
+import { getProfile, saveProfile, getSession, getDiffs, saveDiffs, getStars, trackDiffModified, forgetDiff, getApiKeys } from '../config';
 import type { ResolvedMapping } from '../../lib/types/sync';
 import { generateDiffContent } from '../../lib/actions/generateDiff';
 import { DEPTHS, type GenerationDepth } from '../../lib/utils/constants';
 import { isConfigurationComplete, STEPS, PROVIDER_LABELS, type ProviderStep } from '../../lib/utils/providers';
-import { canSync, download, upload } from '../sync';
+import { canSync, sync, syncUpload } from '../sync';
+import { findPreviousDiff } from '../../lib/utils/time';
+import { capHistory } from '../../lib/utils/sync-core';
 import { BASE } from '../api';
 import { BIN, showHelp, BOLD, RESET, DIM, CYAN, YELLOW } from '../ui';
 import { timeAgo } from '../time';
@@ -203,16 +205,15 @@ Options:
 	const session = getSession();
 	if (session && canSync()) {
 		try {
-			const { downloaded } = await download(session);
+			const { downloaded } = await sync(session);
 			if (downloaded > 0) process.stdout.write(`Synced ${downloaded} diff(s) from server\n`);
 		} catch { /* silent */ }
 	}
 
 	// Get last diff for window calculation
-	let diffs = getDiffs();
-	const lastDiff = diffs[0];
-	const lastDiffDate = lastDiff?.generated_at || null;
-	const lastDiffContent = lastDiff?.content;
+	const { replaced, previous } = findPreviousDiff(getDiffs(), replace);
+	const lastDiffDate = previous?.generated_at || null;
+	const lastDiffContent = previous?.content;
 
 	process.stdout.write('Generating diff...\n');
 	process.stdout.write(`Profile: ${profile.name}\n`);
@@ -248,22 +249,14 @@ Options:
 			}
 		});
 
-		// Replace today's existing diff if requested
-		if (replace && diffs.length > 0 && new Date(diffs[0].generated_at).toDateString() === today) {
-			const oldId = diffs[0].id;
-			diffs = diffs.slice(1);
-			trackDiffDeleted(oldId);
-		}
-
-		// Save the diff
-		const updatedDiffs = [diff, ...diffs];
-		saveDiffs(updatedDiffs);
+		// Save the diff, in place of today's earlier one if requested
+		const { kept, evicted } = capHistory([diff, ...getDiffs().filter(d => d.id !== replaced?.id)], getStars());
+		saveDiffs(kept);
 		trackDiffModified(diff.id);
+		for (const old of replaced ? [replaced, ...evicted] : evicted) forgetDiff(old.id);
 
 		// Upload to server
-		if (session && canSync()) {
-			try { await upload(session); } catch { /* silent */ }
-		}
+		await syncUpload();
 
 		process.stdout.write('\n✓ Diff generated successfully!\n');
 		process.stdout.write(`Title: ${diff.title}\n`);

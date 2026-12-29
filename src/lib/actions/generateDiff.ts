@@ -50,7 +50,13 @@ const CACHE_TTL = 15 * 60 * 1000; // 15 minutes
 
 function computeProfileHash(options: GenerateOptions): string {
 	const { profile, selectedDepth } = options;
+	// Not the synthesis provider: switching it is a good reason to resume
 	return JSON.stringify({
+		name: profile.name,
+		customFocus: profile.customFocus,
+		search: profile.providerSelections?.search,
+		curation: profile.providerSelections?.curation,
+		lastDiffDate: options.lastDiffDate,
 		languages: profile.languages,
 		frameworks: profile.frameworks,
 		tools: profile.tools,
@@ -261,7 +267,7 @@ export async function generateDiffContent(options: GenerateOptions): Promise<Gen
 	const cleanedContent = cleanDiffContent(rawContent);
 
 	const entry: Diff = {
-		id: Date.now().toString(),
+		id: crypto.randomUUID(),
 		title: title || '',
 		content: cleanedContent,
 		generated_at: new Date().toISOString(),

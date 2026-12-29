@@ -4,7 +4,7 @@
  *
  * Callers own their own animation and navigation via callbacks.
  */
-import { getProfile, isDemoProfile } from '$lib/stores/profiles.svelte';
+import { activeProfileId, getProfile, isDemoProfile } from '$lib/stores/profiles.svelte';
 import { getHistory } from '$lib/stores/history.svelte';
 import { updateProfile, autoSync } from '$lib/stores/sync.svelte';
 import {
@@ -17,7 +17,8 @@ import { addDiff, deleteDiff } from '$lib/stores/operations.svelte';
 import type { GenerationDepth } from '$lib/utils/constants';
 import { WAIT_TIPS } from '$lib/utils/constants';
 import { DEMO_DELAY_MS } from '$lib/constants/mobile';
-import type { ResolvedMapping } from '$lib/utils/sync';
+import { findPreviousDiff } from '$lib/utils/time';
+import type { Diff, ResolvedMapping } from '$lib/utils/sync';
 
 export interface StartGenerationCallbacks {
 	forceNew?: boolean;
@@ -27,17 +28,17 @@ export interface StartGenerationCallbacks {
 	onSuccess: () => void;
 }
 
-function replaceTodaysDiff(forceNew: boolean): void {
-	if (forceNew) return;
-	const today = new Date().toDateString();
-	const history = getHistory();
-	if (history.length > 0 && new Date(history[0].generated_at).toDateString() === today) {
-		deleteDiff(history[0].id);
-	}
-}
-
 export async function startGeneration(callbacks: StartGenerationCallbacks): Promise<void> {
 	const { forceNew = false, depthOverride = null, onScanStart, onScanStop, onSuccess } = callbacks;
+
+	// Decide these now. By the time the diff is ready, a sync may have changed the history
+	// or another profile may be active.
+	const profileId = activeProfileId.value ?? undefined;
+	const { replaced, previous } = findPreviousDiff(getHistory(), !forceNew);
+	const save = (diff: Diff) => {
+		if (replaced) deleteDiff(replaced.id, profileId);
+		addDiff(diff, profileId);
+	};
 
 	if (isDemoProfile()) {
 		generating.value = true;
@@ -45,8 +46,7 @@ export async function startGeneration(callbacks: StartGenerationCallbacks): Prom
 		const { createDemoDiff } = await import('$lib/utils/demo');
 		await new Promise((r) => setTimeout(r, DEMO_DELAY_MS));
 
-		replaceTodaysDiff(forceNew);
-		addDiff(createDemoDiff(getHistory()[0]?.title));
+		save(createDemoDiff(getHistory()[0]?.title));
 		generating.value = false;
 		onScanStop();
 		onSuccess();
@@ -61,7 +61,6 @@ export async function startGeneration(callbacks: StartGenerationCallbacks): Prom
 
 	onScanStart();
 
-	const lastDiff = getHistory()[0];
 	const selectedDepth = depthOverride || profile.depth || 'standard';
 
 	try {
@@ -75,16 +74,17 @@ export async function startGeneration(callbacks: StartGenerationCallbacks): Prom
 				depth: (profile.depth as GenerationDepth) || 'standard',
 			},
 			selectedDepth,
-			lastDiffDate: lastDiff?.generated_at ?? null,
-			lastDiffContent: lastDiff?.content,
-			onMappingsResolved: (mappings) =>
+			lastDiffDate: previous?.generated_at ?? null,
+			lastDiffContent: previous?.content,
+			onMappingsResolved: (mappings) => {
+				if (activeProfileId.value !== profileId) return;
 				updateProfile({
 					resolvedMappings: mappings as Record<string, ResolvedMapping>,
-				}),
+				});
+			},
 		});
 
-		replaceTodaysDiff(forceNew);
-		addDiff(result.diff);
+		save(result.diff);
 		autoSync();
 
 		clearGenerationState();

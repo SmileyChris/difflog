@@ -1,11 +1,9 @@
 <script lang="ts">
 	import { ModalDialog, InputField } from '$lib/components';
-	import { profiles } from '$lib/stores/profiles.svelte';
 	import {
 		switchProfileWithSync,
 		shareProfile as shareProfileApi,
-		rememberPassword,
-		checkSyncStatus
+		rememberPassword
 	} from '$lib/stores/sync.svelte';
 
 	interface Props {
@@ -51,16 +49,10 @@
 				return;
 			}
 			await shareProfileApi(password);
-			const profile = profiles.value[profileId];
-			profiles.value = {
-				...profiles.value,
-				[profileId]: { ...profile, syncedAt: new Date().toISOString() }
-			};
 			if (remember) {
 				rememberPassword(password);
 			}
 			open = false;
-			checkSyncStatus();
 			onclose();
 		} catch (e: unknown) {
 			error = e instanceof Error ? e.message : 'Failed to share profile';

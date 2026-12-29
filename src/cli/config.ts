@@ -322,6 +322,14 @@ export function trackDiffDeleted(diffId: string): void {
 	savePendingChanges(pending);
 }
 
+/** Mark a diff that was dropped from the history as deleted, along with its stars. */
+export function forgetDiff(diffId: string): void {
+	const [gone, kept] = [true, false].map(match => getStars().filter(s => (s.diff_id === diffId) === match));
+	if (gone.length > 0) saveStars(kept);
+	for (const star of gone) trackStarDeleted(`${star.diff_id}:${star.p_index}`);
+	trackDiffDeleted(diffId);
+}
+
 export function trackProfileModified(): void {
 	const pending = getPendingChanges();
 	pending.profileModified = true;

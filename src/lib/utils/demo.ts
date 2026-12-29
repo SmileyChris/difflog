@@ -131,7 +131,7 @@ const TITLES = [
 export function createDemoDiff(lastTitle?: string): Diff {
 	const candidates = lastTitle ? TITLES.filter((t) => t !== lastTitle) : TITLES;
 	return {
-		id: Date.now().toString(),
+		id: crypto.randomUUID(),
 		title: candidates[Math.floor(Math.random() * candidates.length)],
 		content: buildContent(),
 		generated_at: new Date().toISOString(),

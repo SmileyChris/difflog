@@ -18,6 +18,7 @@ import {
 	getHistory,
 	addDiffBase,
 	deleteDiffBase,
+	updateDiff,
 	initHistoryForProfile,
 	type Diff
 } from './history.svelte';
@@ -87,21 +88,27 @@ export function createProfile(data: {
 }
 
 // Diff operations with sync tracking
-export function addDiff(entry: Diff): void {
-	addDiffBase(entry);
-	trackModifiedDiff(entry.id);
+/** Add a diff to a profile, which isn't always the active one: generating takes a while. */
+export function addDiff(entry: Diff, profileId = activeProfileId.value): void {
+	if (!profileId || !profiles.value[profileId]) return;
+	const evicted = addDiffBase(entry, bookmarks.value[profileId] ?? [], profileId);
+	trackModifiedDiff(entry.id, profileId);
+	for (const diff of evicted) {
+		removeTldrsForDiff(diff.id, profileId);
+		trackDeletedDiff(diff.id, profileId);
+	}
 }
 
-export function deleteDiff(id: string): void {
-	const starsToRemove = removeStarsForDiff(id);
+export function deleteDiff(id: string, profileId = activeProfileId.value ?? undefined): void {
+	const starsToRemove = removeStarsForDiff(id, profileId);
 	for (const star of starsToRemove) {
-		trackDeletedStar(starId(star));
+		trackDeletedStar(starId(star), profileId);
 	}
 	// TLDRs cascade on the server when the diff is deleted (handled by sync endpoint).
 	// We still remove them locally to keep UI consistent; no per-TLDR tombstone needed.
-	removeTldrsForDiff(id);
-	deleteDiffBase(id);
-	trackDeletedDiff(id);
+	removeTldrsForDiff(id, profileId);
+	deleteDiffBase(id, profileId);
+	trackDeletedDiff(id, profileId);
 }
 
 // Star operations with sync tracking
@@ -146,23 +153,17 @@ export function deleteTldr(diffId: string, pIndex: number): void {
 export function shareDiff(diffId: string): boolean {
 	const profile = getProfile();
 	if (!profile?.syncedAt) return false;
-	const history = getHistory();
-	const diff = history.find((d: Diff) => d.id === diffId);
-	if (!diff) return false;
+	if (!getHistory().some((d: Diff) => d.id === diffId)) return false;
 
-	diff.isPublic = true;
-	histories.value = { ...histories.value, [activeProfileId.value!]: [...history] };
+	updateDiff(diffId, { isPublic: true });
 	trackModifiedDiff(diffId);
 	return true;
 }
 
 export function unshareDiff(diffId: string): boolean {
-	const history = getHistory();
-	const diff = history.find((d: Diff) => d.id === diffId);
-	if (!diff) return false;
+	if (!getHistory().some((d: Diff) => d.id === diffId)) return false;
 
-	diff.isPublic = false;
-	histories.value = { ...histories.value, [activeProfileId.value!]: [...history] };
+	updateDiff(diffId, { isPublic: false });
 	trackModifiedDiff(diffId);
 	return true;
 }

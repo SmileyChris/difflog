@@ -2,7 +2,8 @@ import { persist } from './persist.svelte';
 import { activeProfileId } from './profiles.svelte';
 import { renderMarkdown } from '$lib/utils/markdown';
 import { calculateStreak, getStreakCalendar, type StreakResult, type CalendarMonth } from '$lib/utils/streak';
-import type { Diff } from '$lib/utils/sync';
+import { capHistory } from '$lib/utils/sync-core';
+import type { Diff, Star } from '$lib/utils/sync';
 
 // Persisted state
 const _histories = persist<Record<string, Diff[]>>('difflog-histories', {});
@@ -37,30 +38,27 @@ export function getStreakCalendarData(): CalendarMonth[] {
 }
 
 // Internal helper
-function setHistory(val: Diff[]): void {
-	if (activeProfileId.value) {
-		_histories.value = { ..._histories.value, [activeProfileId.value]: val };
+function setHistory(val: Diff[], profileId = activeProfileId.value): void {
+	if (profileId) {
+		_histories.value = { ..._histories.value, [profileId]: val };
 	}
 }
 
 // Base mutations (no sync tracking — use operations.svelte.ts addDiff/deleteDiff instead)
-export function addDiffBase(entry: Diff): void {
-	const history = getHistory();
-	setHistory([entry, ...history].slice(0, 50));
+/** Add a diff and return the old ones that no longer fit. Diffs with stars on them are kept. */
+export function addDiffBase(entry: Diff, stars: Star[], profileId: string): Diff[] {
+	const { kept, evicted } = capHistory([entry, ..._histories.value[profileId] ?? []], stars);
+	setHistory(kept, profileId);
+	return evicted;
 }
 
-export function deleteDiffBase(id: string): void {
-	const history = getHistory();
-	setHistory(history.filter((d: Diff) => d.id !== id));
+export function deleteDiffBase(id: string, profileId = activeProfileId.value): void {
+	if (!profileId) return;
+	setHistory((_histories.value[profileId] ?? []).filter((d: Diff) => d.id !== id), profileId);
 }
 
 export function updateDiff(id: string, updates: Partial<Diff>): void {
-	const history = getHistory();
-	const idx = history.findIndex((d) => d.id === id);
-	if (idx !== -1) {
-		history[idx] = { ...history[idx], ...updates };
-		setHistory([...history]);
-	}
+	setHistory(getHistory().map((d) => (d.id === id ? { ...d, ...updates } : d)));
 }
 
 export function renderDiff(diff: Diff): string {

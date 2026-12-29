@@ -6,7 +6,7 @@ import {
   uint8ToBase64
 } from './crypto';
 import { type GenerationDepth } from './constants';
-import { fetchJson, postJson } from './api';
+import { ApiError, fetchJson, postJson } from './api';
 import { STORAGE_KEYS } from './constants';
 import {
   starId,
@@ -21,13 +21,14 @@ import {
   decryptAndMergeStars,
   decryptAndMergeTldrs,
   decryptKeysBlob,
+  reencryptItems,
   buildProfileMetadata,
   buildSyncPayload,
   sortDiffsNewestFirst,
   buildApiKeysRecord
 } from './sync-core';
 
-export { starId, tldrId, computeKeysHash } from './sync-core';
+export { starId, tldrId, computeKeysHash, settlePending, buildProfileMetadata, type SyncSnapshot } from './sync-core';
 
 // Re-export shared types from canonical location
 export type {
@@ -55,8 +56,6 @@ import type {
   PendingChanges,
   PendingDeletion,
   ApiKeys,
-  ProviderSelections,
-  ProfileMigrations,
   EncryptedKeysBlob,
   ResolvedMapping,
   SyncStatus,
@@ -232,62 +231,62 @@ export function hasPendingChanges(pending: PendingChanges | null): boolean {
 
 // API operations
 
+/** Where to send requests. The CLI needs absolute URLs and its own fetch. */
+export interface ApiOptions {
+  baseUrl?: string;
+  fetchFn?: typeof fetch;
+}
+
+export interface EncryptedRow {
+  id: string;
+  encrypted_data: string;
+}
+
+export interface ServerContent {
+  salt?: string;
+  diffs: EncryptedRow[];
+  stars: EncryptedRow[];
+  tldrs: EncryptedRow[];
+  diffs_skipped?: boolean;
+  stars_skipped?: boolean;
+  tldrs_skipped?: boolean;
+  diffs_hash?: string | null;
+  stars_hash?: string | null;
+  tldrs_hash?: string | null;
+  keys_hash?: string | null;
+  encrypted_api_key?: string;
+  keys_skipped?: boolean;
+  profile?: {
+    name: string;
+    languages: string[];
+    frameworks: string[];
+    tools: string[];
+    topics: string[];
+    depth: GenerationDepth;
+    custom_focus: string | null;
+  };
+}
+
 /**
- * Check sync status with server
+ * Check whether the server has changed since this device last synced
  */
-export async function checkStatus(
-  profileId: string,
-  profile: Profile,
-  history: Diff[],
-  stars: Star[],
-  tldrs: Tldr[],
-  password: string | null
-): Promise<SyncStatus> {
+export async function checkStatus(profileId: string, profile: Profile): Promise<SyncStatus> {
   try {
     const res = await fetch(`/api/profile/${profileId}/status`);
     if (!res.ok) {
       return { exists: true, error: 'Failed to check sync status' };
     }
 
-    const status = (await res.json()) as {
-      exists: boolean;
-      diffs_hash?: string;
-      stars_hash?: string;
-      tldrs_hash?: string;
-      keys_hash?: string;
-      error?: string;
-    };
-    let localDiffsHash: string | null = null;
-    let localStarsHash: string | null = null;
-    let localTldrsHash: string | null = null;
-    let localKeysHash: string | null = null;
-    let needsSync = false;
-
-    if (status.exists && profile.salt && password) {
-      try {
-        // Hash plaintext content for deterministic comparison
-        localDiffsHash = await computeContentHash(history);
-        localStarsHash = await computeStarsHash(stars);
-        localTldrsHash = await computeTldrsHash(tldrs);
-        localKeysHash = await computeKeysHash(profile.apiKeys, profile.providerSelections, profile.modelSelections, profile.migrations);
-
-        needsSync = localDiffsHash !== status.diffs_hash ||
-          localStarsHash !== status.stars_hash ||
-          localTldrsHash !== status.tldrs_hash ||
-          localKeysHash !== status.keys_hash;
-      } catch (e) {
-        console.error('Failed to compute local hashes:', e);
-      }
-    }
-
+    const status = (await res.json()) as SyncStatus;
+    const changed = (server: unknown, local: unknown) => (server ?? null) !== (local ?? null);
     return {
       ...status,
-      localDiffsHash,
-      localStarsHash,
-      localTldrsHash,
-      localKeysHash,
-      needsSync,
-      hasPassword: !!password
+      needsSync: status.exists && (
+        changed(status.diffs_hash, profile.diffsHash) ||
+        changed(status.stars_hash, profile.starsHash) ||
+        changed(status.tldrs_hash, profile.tldrsHash) ||
+        changed(status.keys_hash, profile.keysHash)
+      )
     };
   } catch (e) {
     console.error('Sync status check error:', e);
@@ -301,8 +300,9 @@ export async function checkStatus(
 export async function shareProfile(
   profileId: string,
   profile: Profile,
-  password: string
-): Promise<{ passwordSalt: string; salt: string }> {
+  password: string,
+  opts?: ApiOptions
+): Promise<{ passwordSalt: string; salt: string; keysHash: string }> {
   // Build expanded blob: apiKeys + providerSelections + modelSelections + migrations
   const apiKeysRecord = buildApiKeysRecord(profile.apiKeys);
   if (Object.keys(apiKeysRecord).length === 0) throw new Error('Profile missing API key');
@@ -318,7 +318,7 @@ export async function shareProfile(
   const existingPasswordSalt = profile.passwordSalt;
   const passwordHash = await hashPasswordForTransport(password, existingPasswordSalt);
 
-  await postJson('/api/profile/create', {
+  await postJson(`${opts?.baseUrl ?? ''}/api/profile/create`, {
     id: profileId,
     name: profile.name,
     password_hash: passwordHash,
@@ -331,10 +331,10 @@ export async function shareProfile(
     topics: profile.topics,
     depth: profile.depth,
     custom_focus: profile.customFocus,
-  });
+  }, opts?.fetchFn);
 
   const passwordSalt = passwordHash.split(':')[0];
-  return { passwordSalt, salt };
+  return { passwordSalt, salt, keysHash };
 }
 
 /**
@@ -344,7 +344,7 @@ export async function shareProfile(
 export async function importProfile(
   id: string,
   password: string,
-  opts?: { baseUrl?: string; fetchFn?: typeof fetch }
+  opts?: ApiOptions
 ): Promise<{ profile: Profile; diffs: Diff[]; stars: Star[]; tldrs: Tldr[] }> {
   const base = opts?.baseUrl ?? '';
   const fetcher = opts?.fetchFn;
@@ -370,7 +370,7 @@ export async function importProfile(
     topics?: string[];
     depth?: GenerationDepth;
     custom_focus?: string;
-  }>(`${base}/api/profile/${id}?password_hash=${encodeURIComponent(passwordHash)}`, undefined, fetcher);
+  }>(`${base}/api/profile/${id}`, { headers: { Authorization: `Bearer ${passwordHash}` } }, fetcher);
 
   // Decrypt the blob (handles all legacy formats)
   const { apiKeys, providerSelections, modelSelections, migrations } = await decryptKeysBlob(data.encrypted_api_key, password, data.salt);
@@ -396,19 +396,38 @@ export async function importProfile(
   return { profile, diffs: [], stars: [], tldrs: [] };
 }
 
+/** Hashes of the server state this device last saw. */
+function baseHashes(profile: Profile) {
+  return {
+    diffs_hash: (profile.diffsHash as string | undefined) ?? null,
+    stars_hash: (profile.starsHash as string | undefined) ?? null,
+    tldrs_hash: (profile.tldrsHash as string | undefined) ?? null
+  };
+}
+
 /**
- * Upload local content to server
- * Uses selective upload when server state matches our last-synced state
+ * Upload pending changes. The server refuses with a 409 ApiError if another device
+ * has synced since `profile`'s hashes were stored: download, then try again.
  */
 export async function uploadContent(
   profileId: string,
   profile: Profile,
   history: Diff[],
   stars: Star[],
-  tldrs: Tldr[],
+  /** null when this client doesn't keep TLDRs (the CLI) */
+  tldrs: Tldr[] | null,
   pending: PendingChanges,
-  password: string
-): Promise<{ uploaded: number; diffsHash: string; starsHash: string; tldrsHash: string; keysHash?: string }> {
+  password: string,
+  opts?: ApiOptions
+): Promise<{
+  uploaded: number;
+  diffsHash: string;
+  starsHash: string;
+  tldrsHash?: string;
+  keysHash?: string;
+  /** Ids the server refused because they belong to another profile */
+  rejected: { diffs: string[]; stars: string[]; tldrs: string[] };
+}> {
   const salt = profile.salt;
   if (!salt) throw new Error('Profile missing encryption salt');
 
@@ -419,40 +438,14 @@ export async function uploadContent(
 
   const passwordHash = await hashPasswordForTransport(password, passwordSalt);
 
-  // Check if we can do selective upload (server unchanged since our last sync)
-  // Fetch current server status to compare hashes
-  let useSelectiveUpload = false;
-  try {
-    const statusRes = await fetch(`/api/profile/${profileId}/status`);
-    if (statusRes.ok) {
-      const status = (await statusRes.json()) as { diffs_hash?: string; stars_hash?: string; tldrs_hash?: string };
-      // If server hashes match our stored hashes, server hasn't changed
-      // We can safely upload only modified items
-      const serverDiffsMatch = status.diffs_hash === profile.diffsHash;
-      const serverStarsMatch = status.stars_hash === profile.starsHash;
-      const serverTldrsMatch = status.tldrs_hash === profile.tldrsHash;
-      useSelectiveUpload = serverDiffsMatch && serverStarsMatch && serverTldrsMatch;
-    }
-  } catch {
-    // On error, fall back to full upload
-  }
-
-  // Encrypt diffs: selective (only modified) or full (all)
-  const modifiedDiffIds = useSelectiveUpload ? new Set(pending.modifiedDiffs) : null;
-  const diffsToUpload = await encryptDiffs(history, modifiedDiffIds, password, salt);
-
-  // Upload stars: selective (only modified) or full (all)
-  const modifiedStarIds = useSelectiveUpload ? new Set(pending.modifiedStars) : null;
-  const starsToUpload = await encryptStars(stars, modifiedStarIds, password, salt);
-
-  // Upload TLDRs: selective (only modified) or full (all)
-  const modifiedTldrIds = useSelectiveUpload ? new Set(pending.modifiedTldrs) : null;
-  const tldrsToUpload = await encryptTldrs(tldrs, modifiedTldrIds, password, salt);
+  const diffsToUpload = await encryptDiffs(history, new Set(pending.modifiedDiffs), password, salt);
+  const starsToUpload = await encryptStars(stars, new Set(pending.modifiedStars), password, salt);
+  const tldrsToUpload = tldrs ? await encryptTldrs(tldrs, new Set(pending.modifiedTldrs), password, salt) : [];
 
   // Compute hashes over plaintext content for deterministic comparison
   const diffsHash = await computeContentHash(history);
   const starsHash = await computeStarsHash(stars);
-  const tldrsHash = await computeTldrsHash(tldrs);
+  const tldrsHash = tldrs ? await computeTldrsHash(tldrs) : undefined;
 
   // Include profile data if modified
   const profileData = pending.profileModified ? buildProfileMetadata(profile) : undefined;
@@ -461,9 +454,8 @@ export async function uploadContent(
   let encryptedApiKey: string | undefined;
   let keysHash: string | undefined;
   if (pending.keysModified) {
-    const apiKeysRecord = buildApiKeysRecord(profile.apiKeys);
     const blob: EncryptedKeysBlob = {
-      apiKeys: apiKeysRecord,
+      apiKeys: buildApiKeysRecord(profile.apiKeys),
       providerSelections: profile.providerSelections,
       modelSelections: profile.modelSelections,
       migrations: profile.migrations
@@ -472,305 +464,239 @@ export async function uploadContent(
     keysHash = await computeKeysHash(profile.apiKeys, profile.providerSelections, profile.modelSelections, profile.migrations);
   }
 
-  await postJson(`/api/profile/${profileId}/sync`, buildSyncPayload({
-    passwordHash,
-    diffs: diffsToUpload,
-    deletedDiffIds: pending.deletedDiffs.map(d => d.id),
-    diffsHash,
-    starsHash,
-    tldrsHash,
-    stars: starsToUpload,
-    deletedStarIds: pending.deletedStars.map(d => d.id),
-    tldrs: tldrsToUpload,
-    deletedTldrIds: pending.deletedTldrs.map(d => d.id),
-    encryptedApiKey,
-    keysHash,
-    profile: profileData
-  }));
+  const { tldrs_hash, ...base } = baseHashes(profile);
+  const response = await postJson<{ rejected?: { diffs: string[]; stars: string[]; tldrs: string[] } }>(
+    `${opts?.baseUrl ?? ''}/api/profile/${profileId}/sync`,
+    buildSyncPayload({
+      passwordHash,
+      base: tldrs ? { ...base, tldrs_hash } : base,
+      diffs: diffsToUpload,
+      deletedDiffIds: pending.deletedDiffs.map(d => d.id),
+      diffsHash,
+      starsHash,
+      tldrsHash,
+      stars: starsToUpload,
+      deletedStarIds: pending.deletedStars.map(d => d.id),
+      tldrs: tldrsToUpload,
+      deletedTldrIds: pending.deletedTldrs.map(d => d.id),
+      encryptedApiKey,
+      keysHash,
+      profile: profileData
+    }),
+    opts?.fetchFn
+  );
 
   const uploaded = pending.modifiedDiffs.length + pending.modifiedStars.length +
     pending.modifiedTldrs.length +
     pending.deletedDiffs.length + pending.deletedStars.length +
     pending.deletedTldrs.length;
 
-  return { uploaded, diffsHash, starsHash, tldrsHash, keysHash };
+  return {
+    uploaded, diffsHash, starsHash, tldrsHash, keysHash,
+    rejected: response?.rejected ?? { diffs: [], stars: [], tldrs: [] }
+  };
 }
 
-/**
- * Download content from server and return merged data
- * Pass local hashes to skip fetching collections that haven't changed
- */
-export async function downloadContent(
+/** Fetch encrypted content, leaving out collections that haven't changed since the last sync. */
+export async function fetchContent(
   profileId: string,
   profile: Profile,
-  localHistory: Diff[],
-  localStars: Star[],
-  localTldrs: Tldr[],
-  pending: PendingChanges,
   password: string,
-  localDiffsHash?: string,
-  localStarsHash?: string,
-  localTldrsHash?: string
-): Promise<{
+  opts?: ApiOptions & { all?: boolean }
+): Promise<ServerContent> {
+  if (!profile.passwordSalt) {
+    throw new Error('Profile missing password salt - try re-importing the profile');
+  }
+  return postJson<ServerContent>(`${opts?.baseUrl ?? ''}/api/profile/${profileId}/content`, {
+    password_hash: await hashPasswordForTransport(password, profile.passwordSalt),
+    ...(!opts?.all && {
+      diffs_hash: profile.diffsHash,
+      stars_hash: profile.starsHash,
+      tldrs_hash: profile.tldrsHash,
+      keys_hash: profile.keysHash
+    })
+  }, opts?.fetchFn);
+}
+
+export interface MergedContent {
   downloaded: number;
   diffs: Diff[];
   stars: Star[];
   tldrs: Tldr[];
-  diffsHash: string;
-  starsHash: string;
-  tldrsHash: string;
+  /** The server's hashes, to send as the base of the next upload */
+  diffsHash?: string;
+  starsHash?: string;
+  tldrsHash?: string;
   keysHash?: string;
   profileUpdates?: Partial<Profile>;
   remainingPending: PendingChanges;
   salt: string;
   decryptionErrors: number;
-}> {
-  const passwordSalt = profile.passwordSalt;
-  if (!passwordSalt) {
-    throw new Error('Profile missing password salt - try re-importing the profile');
-  }
+}
 
-  const passwordHash = await hashPasswordForTransport(password, passwordSalt);
-
-  const localKeysHash = profile.keysHash;
-
-  const data = await postJson<{
-    salt?: string;
-    diffs: { id: string; encrypted_data: string }[];
-    stars: { id: string; encrypted_data: string }[];
-    tldrs: { id: string; encrypted_data: string }[];
-    diffs_skipped?: boolean;
-    stars_skipped?: boolean;
-    tldrs_skipped?: boolean;
-    encrypted_api_key?: string;
-    keys_skipped?: boolean;
-    profile?: {
-      name: string;
-      languages: string[];
-      frameworks: string[];
-      tools: string[];
-      topics: string[];
-      depth: GenerationDepth;
-      custom_focus: string;
-    };
-  }>(`/api/profile/${profileId}/content`, {
-    password_hash: passwordHash,
-    diffs_hash: localDiffsHash,
-    stars_hash: localStarsHash,
-    tldrs_hash: localTldrsHash,
-    keys_hash: localKeysHash
-  });
-
+/** Merge fetched content into local content. Does no I/O, so it can be repeated if local content changes meanwhile. */
+export async function mergeContent(
+  data: ServerContent,
+  profile: Profile,
+  local: { history: Diff[]; stars: Star[]; tldrs: Tldr[] },
+  pending: PendingChanges,
+  password: string
+): Promise<MergedContent> {
   const salt = data.salt || profile.salt!;
-  let totalDownloaded = 0;
-  let totalErrors = 0;
-
-  // Build profile updates (skip if local profile changes pending)
-  const hasLocalProfileChanges = pending.profileModified;
   let profileUpdates: Partial<Profile> | undefined;
 
-  if (data.profile && !hasLocalProfileChanges) {
+  if (data.profile && !pending.profileModified) {
     profileUpdates = {
       name: data.profile.name,
       languages: data.profile.languages,
       frameworks: data.profile.frameworks,
       tools: data.profile.tools,
       topics: data.profile.topics,
-      depth: data.profile.depth as GenerationDepth,
-      customFocus: data.profile.custom_focus,
+      depth: data.profile.depth,
+      customFocus: data.profile.custom_focus ?? '',
     };
   }
 
-  // Decrypt and merge keys blob if server returned one and no local key changes pending
-  let keysNeedReupload = false;
+  // With no unsent key changes here, the server's settings are the latest. Take them
+  // whole: merging would bring back keys and choices removed on another device.
   if (data.encrypted_api_key && !pending.keysModified) {
     try {
-      const result = await decryptKeysBlob(data.encrypted_api_key, password, salt);
-      if (!profileUpdates) profileUpdates = {};
-      // Merge: server keys fill gaps, local keys take precedence
-      const merged = { ...result.apiKeys, ...profile.apiKeys } as ApiKeys;
-      // Remove empty values
-      for (const [k, v] of Object.entries(merged)) {
-        if (!v) delete (merged as Record<string, unknown>)[k];
-      }
-      profileUpdates.apiKeys = merged;
-      profileUpdates.providerSelections = {
-        ...result.providerSelections,
-        ...profile.providerSelections
+      const remote = await decryptKeysBlob(data.encrypted_api_key, password, salt);
+      profileUpdates = {
+        ...profileUpdates,
+        apiKeys: buildApiKeysRecord(remote.apiKeys as ApiKeys) as ApiKeys,
+        providerSelections: remote.providerSelections,
+        modelSelections: remote.modelSelections ?? profile.modelSelections,
+        migrations: { ...profile.migrations, ...remote.migrations }
       };
-      // modelSelections merge: if remote ran the seed migration and we haven't,
-      // adopt remote wholesale to avoid clobbering the user's actual picks with
-      // our locally-seeded defaults. Otherwise local-precedence.
-      const remoteSeeded = result.migrations?.modelSelectionsSeeded === true;
-      const localSeeded = profile.migrations?.modelSelectionsSeeded === true;
-      if (remoteSeeded && !localSeeded) {
-        profileUpdates.modelSelections = result.modelSelections as Profile['modelSelections'];
-      } else {
-        profileUpdates.modelSelections = {
-          ...result.modelSelections,
-          ...profile.modelSelections
-        } as Profile['modelSelections'];
-      }
-      profileUpdates.migrations = {
-        ...result.migrations,
-        ...profile.migrations
-      };
-      // If local has keys the server doesn't, flag for re-upload
-      const serverKeyCount = Object.keys(result.apiKeys).filter(k => result.apiKeys[k]).length;
-      const mergedKeyCount = Object.keys(merged).filter(k => merged[k as keyof ApiKeys]).length;
-      if (mergedKeyCount > serverKeyCount) {
-        keysNeedReupload = true;
-      }
     } catch (e) {
       console.error('Failed to decrypt keys blob:', e);
     }
   }
 
-  // Decrypt and merge diffs (skip if server indicated no changes)
-  let filteredHistory = [...localHistory];
-  let remainingDeletedDiffs = pending.deletedDiffs;
+  let downloaded = 0;
+  let decryptionErrors = 0;
+  const remainingPending: PendingChanges = {
+    ...pending,
+    modifiedDiffs: [...pending.modifiedDiffs],
+    modifiedStars: [...pending.modifiedStars],
+    modifiedTldrs: [...pending.modifiedTldrs]
+  };
+
+  // A row the server has but nobody can read gets replaced by the local copy, if there is one
+  const repair = (failedIds: string[], localIds: string[], modified: string[]) => {
+    const have = new Set(localIds);
+    for (const id of failedIds) if (have.has(id) && !modified.includes(id)) modified.push(id);
+  };
+
+  let diffs = [...local.history];
   if (!data.diffs_skipped) {
-    const diffResult = await decryptAndMergeDiffs(data.diffs, localHistory, pending, password, salt);
-    filteredHistory = diffResult.merged;
-    remainingDeletedDiffs = diffResult.remainingDeletions;
-    totalDownloaded += diffResult.downloaded;
-    totalErrors += diffResult.errors;
-    if (diffResult.errors > 0) {
-      console.error(`Failed to decrypt ${diffResult.errors} diff(s)`);
-    }
+    const result = await decryptAndMergeDiffs(data.diffs, local.history, pending, password, salt);
+    diffs = result.merged;
+    downloaded += result.downloaded;
+    decryptionErrors += result.errors;
+    remainingPending.deletedDiffs = result.remainingDeletions;
+    repair(result.failedIds, diffs.map(d => d.id), remainingPending.modifiedDiffs);
   }
 
-  // Decrypt and merge stars (skip if server indicated no changes)
-  let filteredStars = [...localStars];
-  let remainingDeletedStars = pending.deletedStars;
+  let stars = [...local.stars];
   if (!data.stars_skipped) {
-    console.warn(`[Sync] Star merge starting: ${localStars.length} local, ${data.stars.length} from server, ${pending.modifiedStars.length} pending modified, ${pending.deletedStars.length} pending deleted`);
-    const starResult = await decryptAndMergeStars(data.stars, localStars, pending, password, salt);
-    filteredStars = starResult.merged;
-    remainingDeletedStars = starResult.remainingDeletions;
-    totalDownloaded += starResult.downloaded;
-    totalErrors += starResult.errors;
-    if (starResult.errors > 0) {
-      console.error(`Failed to decrypt ${starResult.errors} star(s)`);
-    }
+    const result = await decryptAndMergeStars(data.stars, local.stars, pending, password, salt);
+    stars = result.merged;
+    downloaded += result.downloaded;
+    decryptionErrors += result.errors;
+    remainingPending.deletedStars = result.remainingDeletions;
+    repair(result.failedIds, stars.map(s => starId(s)), remainingPending.modifiedStars);
   }
 
-  // Decrypt and merge TLDRs (skip if server indicated no changes)
-  let filteredTldrs = [...localTldrs];
-  let remainingDeletedTldrs = pending.deletedTldrs;
-  if (!data.tldrs_skipped) {
-    const tldrResult = await decryptAndMergeTldrs(data.tldrs || [], localTldrs, pending, password, salt);
-    filteredTldrs = tldrResult.merged;
-    remainingDeletedTldrs = tldrResult.remainingDeletions;
-    totalDownloaded += tldrResult.downloaded;
-    totalErrors += tldrResult.errors;
-    if (tldrResult.errors > 0) {
-      console.error(`Failed to decrypt ${tldrResult.errors} tldr(s)`);
-    }
+  let tldrs = [...local.tldrs];
+  if (!data.tldrs_skipped && data.tldrs_hash === null) {
+    // No device has uploaded TLDRs yet, so the ones here aren't deletions: send them
+    remainingPending.modifiedTldrs = [...new Set([...pending.modifiedTldrs, ...tldrs.map(t => tldrId(t))])];
+  } else if (!data.tldrs_skipped) {
+    const result = await decryptAndMergeTldrs(data.tldrs || [], local.tldrs, pending, password, salt);
+    tldrs = result.merged;
+    downloaded += result.downloaded;
+    decryptionErrors += result.errors;
+    remainingPending.deletedTldrs = result.remainingDeletions;
+    repair(result.failedIds, tldrs.map(t => tldrId(t)), remainingPending.modifiedTldrs);
   }
+  if (decryptionErrors > 0) console.error(`Failed to decrypt ${decryptionErrors} synced item(s)`);
 
   // When a diff was deleted server-side, its cascaded TLDRs are also gone — drop
   // local TLDRs that reference a diff no longer present.
-  const finalDiffIds = new Set(filteredHistory.map(d => d.id));
-  filteredTldrs = filteredTldrs.filter(t => finalDiffIds.has(t.diff_id));
+  const diffIds = new Set(diffs.map(d => d.id));
+  tldrs = tldrs.filter(t => diffIds.has(t.diff_id));
 
-  // Sort history by date (newest first)
-  sortDiffsNewestFirst(filteredHistory);
-
-  // Compute hashes over plaintext content for deterministic comparison
-  const diffsHash = await computeContentHash(filteredHistory);
-  const starsHash = await computeStarsHash(filteredStars);
-  const tldrsHash = await computeTldrsHash(filteredTldrs);
-
-  // Compute keys hash from the final state (after potential merge from server)
-  const finalApiKeys = profileUpdates?.apiKeys || profile.apiKeys;
-  const finalProviderSelections = profileUpdates?.providerSelections || profile.providerSelections;
-  const finalModelSelections = profileUpdates?.modelSelections || profile.modelSelections;
-  const finalMigrations = profileUpdates?.migrations as ProfileMigrations | undefined || profile.migrations;
-  const keysHash = await computeKeysHash(finalApiKeys, finalProviderSelections, finalModelSelections, finalMigrations);
-
-  // Keep all pending modifications - they still need to be uploaded even if server has the item
-  // (e.g., local changes like isPublic flag need to be pushed to server)
-  // Deletions are filtered by the merge reconciliation (stale tombstones dropped).
-  const remainingPending: PendingChanges = {
-    modifiedDiffs: [...pending.modifiedDiffs],
-    modifiedStars: [...pending.modifiedStars],
-    modifiedTldrs: [...pending.modifiedTldrs],
-    deletedDiffs: remainingDeletedDiffs,
-    deletedStars: remainingDeletedStars,
-    deletedTldrs: remainingDeletedTldrs,
-    profileModified: hasLocalProfileChanges,
-    keysModified: pending.keysModified || keysNeedReupload
-  };
+  sortDiffsNewestFirst(diffs);
 
   return {
-    downloaded: totalDownloaded,
-    diffs: filteredHistory,
-    stars: filteredStars,
-    tldrs: filteredTldrs,
-    diffsHash,
-    starsHash,
-    tldrsHash,
-    keysHash,
+    downloaded,
+    diffs,
+    stars,
+    tldrs,
+    diffsHash: data.diffs_hash ?? undefined,
+    starsHash: data.stars_hash ?? undefined,
+    tldrsHash: data.tldrs_hash ?? undefined,
+    keysHash: data.keys_hash ?? undefined,
     salt,
-    decryptionErrors: totalErrors,
+    decryptionErrors,
     profileUpdates,
     remainingPending
   };
 }
 
 /**
- * Update sync password - re-encrypts all data with new password
+ * Change the sync password: fetch everything on the server, re-encrypt it, and
+ * replace it in one request. Local changes that haven't been uploaded stay pending.
  */
 export async function updatePassword(
   profileId: string,
   profile: Profile,
-  history: Diff[],
-  stars: Star[],
-  tldrs: Tldr[],
   oldPassword: string,
-  newPassword: string
-): Promise<{ passwordSalt: string; salt: string }> {
+  newPassword: string,
+  opts?: ApiOptions
+): Promise<{ passwordSalt: string; salt: string; failed: { diffs: string[]; stars: string[]; tldrs: string[] } }> {
   if (!profile.passwordSalt) throw new Error('Profile missing password salt');
-  if (!profile.salt) throw new Error('Profile missing encryption salt');
-
-  // Generate new encryption salt
-  const newSaltBytes = crypto.getRandomValues(new Uint8Array(16));
-  const newSalt = uint8ToBase64(newSaltBytes);
-
-  // Hash old password with existing salt for verification
-  const oldPasswordHash = await hashPasswordForTransport(oldPassword, profile.passwordSalt);
 
   // Hash new password (generates new password salt)
   const newPasswordHash = await hashPasswordForTransport(newPassword);
-  const newPasswordSalt = newPasswordHash.split(':')[0];
 
-  // Re-encrypt API keys + provider selections with new password + new salt
-  const apiKeysRecord = buildApiKeysRecord(profile.apiKeys);
-  const blob: EncryptedKeysBlob = {
-    apiKeys: apiKeysRecord,
-    providerSelections: profile.providerSelections
-  };
-  const newEncryptedApiKey = await encryptData(blob, newPassword, newSalt);
+  for (let attempt = 1; ; attempt++) {
+    const server = await fetchContent(profileId, profile, oldPassword, { ...opts, all: true });
+    if (!server.salt || !server.encrypted_api_key) throw new Error('Profile missing encryption data');
 
-  // Re-serialize all content with new password + new salt.
-  // Public diffs stay as plaintext JSON so /api/diff/{id}/public keeps working.
-  const encryptedDiffs = await encryptDiffs(history, null, newPassword, newSalt);
-  const encryptedStars = await encryptStars(stars, null, newPassword, newSalt);
-  const encryptedTldrs = await encryptTldrs(tldrs, null, newPassword, newSalt);
+    const from = { password: oldPassword, salt: server.salt };
+    const to = { password: newPassword, salt: uint8ToBase64(crypto.getRandomValues(new Uint8Array(16))) };
 
-  // POST to server
-  await postJson(`/api/profile/${profileId}/password`, {
-    old_password_hash: oldPasswordHash,
-    new_password_hash: newPasswordHash,
-    new_encrypted_api_key: newEncryptedApiKey,
-    new_salt: newSalt,
-    diffs: encryptedDiffs,
-    stars: encryptedStars,
-    tldrs: encryptedTldrs
-  });
+    const keys: EncryptedKeysBlob = await decryptKeysBlob(server.encrypted_api_key, from.password, from.salt);
+    const diffs = await reencryptItems(server.diffs, from, to);
+    const stars = await reencryptItems(server.stars, from, to);
+    const tldrs = await reencryptItems(server.tldrs, from, to);
 
-  return { passwordSalt: newPasswordSalt, salt: newSalt };
+    try {
+      await postJson(`${opts?.baseUrl ?? ''}/api/profile/${profileId}/password`, {
+        old_password_hash: await hashPasswordForTransport(oldPassword, profile.passwordSalt),
+        new_password_hash: newPasswordHash,
+        new_encrypted_api_key: await encryptData(keys, to.password, to.salt),
+        new_salt: to.salt,
+        base: { diffs_hash: server.diffs_hash, stars_hash: server.stars_hash, tldrs_hash: server.tldrs_hash },
+        diffs: diffs.items,
+        stars: stars.items,
+        tldrs: tldrs.items
+      }, opts?.fetchFn);
+    } catch (e) {
+      // Another device synced in between: start again from what's there now
+      if (e instanceof ApiError && e.status === 409 && attempt < 3) continue;
+      throw e;
+    }
+
+    return {
+      passwordSalt: newPasswordHash.split(':')[0],
+      salt: to.salt,
+      failed: { diffs: diffs.failedIds, stars: stars.failedIds, tldrs: tldrs.failedIds }
+    };
+  }
 }
 
 /**
@@ -779,10 +705,12 @@ export async function updatePassword(
 export async function deleteProfileFromServer(
   profileId: string,
   password: string,
-  passwordSalt: string
+  passwordSalt: string,
+  opts?: ApiOptions
 ): Promise<void> {
   const passwordHash = await hashPasswordForTransport(password, passwordSalt);
-  await fetchJson(`/api/profile/${profileId}?password_hash=${encodeURIComponent(passwordHash)}`, {
-    method: 'DELETE'
-  });
+  await fetchJson(`${opts?.baseUrl ?? ''}/api/profile/${profileId}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${passwordHash}` }
+  }, opts?.fetchFn);
 }

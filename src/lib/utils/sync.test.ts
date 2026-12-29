@@ -10,11 +10,16 @@ mock.module("./api", () => ({
 }));
 
 // Import sync AFTER mocking api
-const { starId, downloadContent, createEmptyPending, trackChange, upgradePendingChanges, hasPendingChanges } = await import("./sync");
+const { starId, fetchContent, mergeContent, createEmptyPending, trackChange, upgradePendingChanges, hasPendingChanges } = await import("./sync");
 type Star = import("./sync").Star;
 type Diff = import("./sync").Diff;
 type Profile = import("./sync").Profile;
 type PendingChanges = import("./sync").PendingChanges;
+
+async function downloadContent(id: string, profile: Profile, history: Diff[], stars: Star[], tldrs: import("./sync").Tldr[], pending: PendingChanges, password: string) {
+  const content = await fetchContent(id, profile, password);
+  return mergeContent({ ...content, tldrs: content.tldrs ?? [] }, profile, { history, stars, tldrs }, pending, password);
+}
 
 describe("sync.ts", () => {
   describe("starId", () => {

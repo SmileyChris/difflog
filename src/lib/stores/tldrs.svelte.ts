@@ -61,8 +61,8 @@ export function removeTldrBase(diffId: string, pIndex: number): void {
 }
 
 /** Remove all TLDRs belonging to a diff. Returns the keys that were removed. */
-export function removeTldrsForDiff(diffId: string): string[] {
-	const current = getProfileTldrs();
+export function removeTldrsForDiff(diffId: string, profileId?: string): string[] {
+	const current = getProfileTldrs(profileId);
 	const prefix = `${diffId}:`;
 	const removed: string[] = [];
 	const filtered: Record<string, TldrEntry> = {};
@@ -74,7 +74,7 @@ export function removeTldrsForDiff(diffId: string): string[] {
 		}
 	}
 	if (removed.length > 0) {
-		setProfileTldrs(filtered);
+		setProfileTldrs(filtered, profileId);
 	}
 	return removed;
 }

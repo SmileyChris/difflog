@@ -1,10 +1,7 @@
-import { getSession, saveSession, getProfile, getDiffs, getApiKeys, getConfiguredKeys, getSyncMeta, saveSyncMeta, getPendingChanges, clearPendingChanges } from '../config';
+import { getSession, saveSession, getProfile, getDiffs, getStars, getApiKeys, getConfiguredKeys, getSyncMeta, saveSyncMeta, getPendingChanges, savePendingChanges, clearPendingChanges, trackDiffModified, trackStarModified } from '../config';
 import type { Session } from '../config';
-import { canSync, sync } from '../sync';
-import { cliFetchJson, BASE } from '../api';
-import { encryptData, hashPasswordForTransport, computeContentHash, uint8ToBase64 } from '../../lib/utils/crypto';
-import { computeKeysHash } from '../../lib/utils/sync-core';
-import type { ProviderSelections, ModelSelections, ProfileMigrations, ApiKeys, EncryptedKeysBlob } from '../../lib/types/sync';
+import { API, canSync, getSyncProfile, sync } from '../sync';
+import { createEmptyPending, deleteProfileFromServer, hasPendingChanges, shareProfile, starId, updatePassword, type Profile as SyncProfile } from '../../lib/utils/sync';
 import { formatAiConfig } from './config/index';
 import { PROVIDER_LABELS } from '../../lib/utils/providers';
 import { timeAgo } from '../time';
@@ -52,6 +49,8 @@ async function showInfo(session: Session, verbose = false): Promise<void> {
 		const pendingItems: string[] = [];
 		if (pending.modifiedDiffs.length) pendingItems.push(`${pending.modifiedDiffs.length} modified diffs`);
 		if (pending.deletedDiffs.length) pendingItems.push(`${pending.deletedDiffs.length} deleted diffs`);
+		if (pending.modifiedStars.length) pendingItems.push(`${pending.modifiedStars.length} new stars`);
+		if (pending.deletedStars.length) pendingItems.push(`${pending.deletedStars.length} removed stars`);
 		if (pending.profileModified) pendingItems.push('profile');
 		if (pending.keysModified) pendingItems.push('keys');
 
@@ -65,21 +64,7 @@ async function showInfo(session: Session, verbose = false): Promise<void> {
 			process.stdout.write(`  ${DIM}Keys hash:${RESET}  ${syncMeta.keysHash.slice(0, 12)}...\n`);
 		}
 
-		// Compute current hashes and compare to stored
-		const currentDiffsHash = await computeContentHash(diffs);
-		const currentApiKeys = await getApiKeys();
-		const currentKeysHash = await computeKeysHash(
-			currentApiKeys as ApiKeys,
-			profile.providerSelections as ProviderSelections,
-			profile.modelSelections as ModelSelections,
-			profile.migrations as ProfileMigrations
-		);
-		const diffsMatch = currentDiffsHash === syncMeta.diffsHash;
-		const keysMatch = currentKeysHash === syncMeta.keysHash;
-		const localStatus = diffsMatch && keysMatch ? `${GREEN}in sync${RESET}` : `${BRIGHT_YELLOW}changed${RESET}`;
-		process.stdout.write(`  ${DIM}Local:${RESET}      ${localStatus}\n`);
-		if (!diffsMatch) process.stdout.write(`  ${DIM}            ${RESET}${BRIGHT_YELLOW}diffs changed since last sync${RESET}\n`);
-		if (!keysMatch) process.stdout.write(`  ${DIM}            ${RESET}${BRIGHT_YELLOW}keys changed since last sync${RESET}\n`);
+		process.stdout.write(`  ${DIM}Local:${RESET}      ${hasPendingChanges(pending) ? `${BRIGHT_YELLOW}changed${RESET}` : `${GREEN}in sync${RESET}`}\n`);
 	}
 
 	process.stdout.write('\n');
@@ -120,60 +105,26 @@ async function shareCommand(session: Session): Promise<void> {
 
 	process.stderr.write('\n  Sharing profile...\n');
 
-	// Build encrypted keys blob
-	const blob: EncryptedKeysBlob = {
-		apiKeys,
-		providerSelections: profile.providerSelections as ProviderSelections,
-		modelSelections: profile.modelSelections as ModelSelections,
-		migrations: profile.migrations as ProfileMigrations
-	};
-
-	// Generate encryption salt
-	const saltBytes = crypto.getRandomValues(new Uint8Array(16));
-	const salt = uint8ToBase64(saltBytes);
-
-	// Encrypt blob
-	const encryptedApiKey = await encryptData(blob, password, salt);
-
-	// Hash password for transport (generates new password salt)
-	const passwordHash = await hashPasswordForTransport(password);
-	const passwordSalt = passwordHash.split(':')[0];
-
-	// Compute keys hash
-	const keysHash = await computeKeysHash(
-		apiKeys as ApiKeys,
-		profile.providerSelections as ProviderSelections,
-		profile.modelSelections as ModelSelections,
-		profile.migrations as ProfileMigrations
+	const { passwordSalt, salt, keysHash } = await shareProfile(
+		session.profileId, { ...profile, apiKeys } as SyncProfile, password, API
 	);
 
-	// Upload to server
-	await cliFetchJson(`${BASE}/api/profile/create`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({
-			id: session.profileId,
-			name: profile.name,
-			password_hash: passwordHash,
-			encrypted_api_key: encryptedApiKey,
-			salt,
-			keys_hash: keysHash,
-			languages: profile.languages,
-			frameworks: profile.frameworks,
-			tools: profile.tools,
-			topics: profile.topics,
-			depth: profile.depth,
-			custom_focus: profile.customFocus
-		})
-	});
-
 	// Update session with sync credentials
-	saveSession({
-		profileId: session.profileId,
-		password,
-		passwordSalt,
-		salt
+	const shared = { profileId: session.profileId, password, passwordSalt, salt };
+	saveSession(shared);
+	saveSyncMeta({ keysHash });
+
+	// Everything here is new to the server
+	savePendingChanges({
+		...createEmptyPending(),
+		modifiedDiffs: getDiffs().map(d => d.id),
+		modifiedStars: getStars().map(s => starId(s))
 	});
+	try {
+		await sync(shared);
+	} catch (e) {
+		process.stderr.write(`  ${BRIGHT_YELLOW}!${RESET} Diffs not uploaded yet: ${e instanceof Error ? e.message : String(e)}\n`);
+	}
 
 	process.stderr.write(`\n  ${GREEN}✓${RESET} Profile shared to difflog.dev\n`);
 	process.stderr.write(`  ${DIM}You can now sync with \`${BIN} login\` on other machines.${RESET}\n\n`);
@@ -213,56 +164,14 @@ async function passwordCommand(session: Session): Promise<void> {
 
 	process.stderr.write('\n  Updating password...\n');
 
-	// Generate new encryption salt
-	const newSaltBytes = crypto.getRandomValues(new Uint8Array(16));
-	const newSalt = uint8ToBase64(newSaltBytes);
+	const { passwordSalt, salt, failed } = await updatePassword(
+		session.profileId, (await getSyncProfile(session))!, session.password, newPassword, API
+	);
+	saveSession({ profileId: session.profileId, password: newPassword, passwordSalt, salt });
 
-	// Hash old password with existing salt for server verification
-	const oldPasswordHash = await hashPasswordForTransport(session.password, session.passwordSalt);
-
-	// Hash new password (generates new password salt)
-	const newPasswordHash = await hashPasswordForTransport(newPassword);
-	const newPasswordSalt = newPasswordHash.split(':')[0];
-
-	// Re-encrypt API keys blob with new password + new salt
-	const apiKeys = await getApiKeys();
-	const blob: EncryptedKeysBlob = {
-		apiKeys,
-		providerSelections: profile.providerSelections as ProviderSelections,
-		modelSelections: profile.modelSelections as ModelSelections,
-		migrations: profile.migrations as ProfileMigrations
-	};
-	const newEncryptedApiKey = await encryptData(blob, newPassword, newSalt);
-
-	// Re-encrypt all local diffs with new password + new salt
-	const diffs = getDiffs();
-	const encryptedDiffs: { id: string; encrypted_data: string }[] = [];
-	for (const diff of diffs) {
-		const encrypted = await encryptData(diff, newPassword, newSalt);
-		encryptedDiffs.push({ id: diff.id, encrypted_data: encrypted });
-	}
-
-	// POST to server
-	await cliFetchJson(`${BASE}/api/profile/${session.profileId}/password`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({
-			old_password_hash: oldPasswordHash,
-			new_password_hash: newPasswordHash,
-			new_encrypted_api_key: newEncryptedApiKey,
-			new_salt: newSalt,
-			diffs: encryptedDiffs,
-			stars: []
-		})
-	});
-
-	// Update session with new credentials
-	saveSession({
-		profileId: session.profileId,
-		password: newPassword,
-		passwordSalt: newPasswordSalt,
-		salt: newSalt
-	});
+	// Rows the server had but nobody could read are gone now. Send any copies we have.
+	for (const diff of getDiffs()) if (failed.diffs.includes(diff.id)) trackDiffModified(diff.id);
+	for (const star of getStars()) if (failed.stars.includes(starId(star))) trackStarModified(starId(star));
 
 	process.stderr.write(`\n  ${GREEN}✓${RESET} Password updated\n`);
 	process.stderr.write(`  ${DIM}Use the new password when logging in on other machines.${RESET}\n\n`);
@@ -283,13 +192,7 @@ async function unshareCommand(session: Session): Promise<void> {
 
 	process.stderr.write('\n  Removing from server...\n');
 
-	// Hash password for auth
-	const passwordHash = await hashPasswordForTransport(session.password, session.passwordSalt);
-
-	// DELETE from server
-	await cliFetchJson(`${BASE}/api/profile/${session.profileId}?password_hash=${encodeURIComponent(passwordHash)}`, {
-		method: 'DELETE'
-	});
+	await deleteProfileFromServer(session.profileId, session.password, session.passwordSalt, API);
 
 	// Revert session to local-only
 	saveSession({

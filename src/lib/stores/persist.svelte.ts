@@ -16,6 +16,17 @@ export function persist<T>(key: string, initialValue: T): { value: T } {
 				// Invalid JSON, use initial value
 			}
 		}
+
+		// Pick up changes from other tabs. Each write replaces the whole value, so a tab
+		// holding an old copy would undo them. `key` is null when storage was cleared.
+		window.addEventListener('storage', (event) => {
+			if (event.storageArea !== localStorage || (event.key !== key && event.key !== null)) return;
+			try {
+				value = event.newValue ? JSON.parse(event.newValue) : initialValue;
+			} catch {
+				// Not ours to fix; keep what we have
+			}
+		});
 	}
 
 	return {

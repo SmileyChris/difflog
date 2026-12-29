@@ -4,9 +4,32 @@
  */
 
 /**
+ * Recently derived keys. Derivation is slow on purpose, and every item of a
+ * profile uses the same password and salt. Memory only.
+ */
+const keyCache = new Map<string, Promise<CryptoKey>>();
+const KEY_CACHE_SIZE = 4;
+
+export function clearKeyCache(): void {
+  keyCache.clear();
+}
+
+/**
  * Derive an AES-256-GCM encryption key from a password using PBKDF2
  */
-export async function deriveKey(password: string, salt: Uint8Array): Promise<CryptoKey> {
+export function deriveKey(password: string, salt: Uint8Array): Promise<CryptoKey> {
+  const cacheKey = `${uint8ToBase64(salt)}:${password}`;
+  let key = keyCache.get(cacheKey);
+  if (!key) {
+    key = deriveKeyUncached(password, salt);
+    keyCache.set(cacheKey, key);
+    key.catch(() => keyCache.delete(cacheKey));
+    if (keyCache.size > KEY_CACHE_SIZE) keyCache.delete(keyCache.keys().next().value!);
+  }
+  return key;
+}
+
+async function deriveKeyUncached(password: string, salt: Uint8Array): Promise<CryptoKey> {
   const encoder = new TextEncoder();
   const keyMaterial = await crypto.subtle.importKey(
     'raw',
@@ -209,20 +232,6 @@ export async function decryptData<T = any>(encrypted: string, password: string, 
   );
 
   return JSON.parse(new TextDecoder().decode(decrypted));
-}
-
-/**
- * Compute a hash from an array of encrypted data strings
- * Used for sync comparison
- * @deprecated Use computeContentHash for deterministic hashing
- */
-export async function computeHash(items: string[]): Promise<string> {
-  const combined = [...items].sort().join('|');
-  const encoder = new TextEncoder();
-  const data = encoder.encode(combined);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
 /**

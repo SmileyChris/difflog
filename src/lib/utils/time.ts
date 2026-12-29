@@ -36,6 +36,20 @@ export function isToday(dateStr: string): boolean {
   return new Date(dateStr).toDateString() === new Date().toDateString();
 }
 
+/**
+ * For a new diff, find today's diff it will replace (if asked to), and the diff before it.
+ * The new diff covers the time since `previous`: measured from the replaced one it
+ * would cover only the last few hours and lose the rest.
+ */
+export function findPreviousDiff<T extends { generated_at: string }>(
+  history: T[],
+  replaceToday: boolean
+): { replaced?: T; previous?: T } {
+  const [latest, before] = history;
+  if (replaceToday && latest && isToday(latest.generated_at)) return { replaced: latest, previous: before };
+  return { previous: latest };
+}
+
 /** Get the number of calendar days since a date (midnight-based, like timeAgoFrom). */
 export function daysSinceFrom(dateStr: string, now: number): number {
   const date = new Date(dateStr);
