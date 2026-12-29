@@ -1,51 +1,49 @@
 /**
  * POST /api/profile/[id]/password
- * Update sync password - re-encrypts all data with new password
+ * Update sync password. The client re-encrypts everything on the server with the
+ * new password, and this replaces it all in one transaction.
  */
 
 import type { RequestHandler } from './$types';
 import { getProfileOrError, verifyAndUpgrade, hashPasswordWithSalt } from '../../../auth';
+import { conflictResponse, upsertItem, type BaseHashes } from '../../../content-store';
+import { LIMITS, checkItems, checkString, errorResponse, json, readJson, type EncryptedItem } from '../../../http';
 
 interface PasswordUpdateRequest {
 	old_password_hash: string;
 	new_password_hash: string;
 	new_encrypted_api_key: string;
 	new_salt: string;
-	diffs: { id: string; encrypted_data: string }[];
-	stars: { id: string; encrypted_data: string }[];
-	tldrs?: { id: string; encrypted_data: string }[];
+	base?: BaseHashes;
+	diffs: EncryptedItem[];
+	stars: EncryptedItem[];
+	tldrs: EncryptedItem[];
 }
 
 export const POST: RequestHandler = async ({ request, params, platform }) => {
 	const DB = platform?.env?.DB;
-	if (!DB) {
-		return new Response(JSON.stringify({ error: 'Database not available' }), {
-			status: 500,
-			headers: { 'Content-Type': 'application/json' }
-		});
-	}
+	if (!DB) return json({ error: 'Database not available' }, 500);
 
 	const profileId = params.id;
 
 	try {
-		const body: PasswordUpdateRequest = await request.json();
+		const body = await readJson<PasswordUpdateRequest>(request, LIMITS.SYNC_BODY);
 
 		if (!body.old_password_hash || !body.new_password_hash) {
-			return new Response(JSON.stringify({ error: 'Both old and new passwords required' }), {
-				status: 400,
-				headers: { 'Content-Type': 'application/json' }
-			});
+			return json({ error: 'Both old and new passwords required' }, 400);
 		}
+		checkString(body.new_password_hash, 'new_password_hash', 500, true);
+		checkString(body.new_encrypted_api_key, 'new_encrypted_api_key', 50_000, true);
+		checkString(body.new_salt, 'new_salt', 200, true);
 
-		if (!body.new_encrypted_api_key || !body.new_salt) {
-			return new Response(
-				JSON.stringify({ error: 'New encrypted API key and salt required' }),
-				{
-					status: 400,
-					headers: { 'Content-Type': 'application/json' }
-				}
-			);
+		// Everything not in this request is deleted, so a missing collection must be an
+		// error. CLI versions up to 1.3.0 leave out TLDRs and would wipe them.
+		if (!body.diffs || !body.stars || !body.tldrs) {
+			return json({ error: 'Update difflog to change your password' }, 400);
 		}
+		const diffs = checkItems(body.diffs, 'diffs', LIMITS.DIFFS * 2);
+		const stars = checkItems(body.stars, 'stars', LIMITS.STARS * 2);
+		const tldrs = checkItems(body.tldrs, 'tldrs', LIMITS.TLDRS * 2);
 
 		const lookup = await getProfileOrError(DB, profileId);
 		if (lookup.error) return lookup.error;
@@ -55,59 +53,17 @@ export const POST: RequestHandler = async ({ request, params, platform }) => {
 		});
 		if (auth.error) return auth.error;
 
-		// Build batch statements for atomic update
-		const statements: D1PreparedStatement[] = [];
+		const conflict = conflictResponse(lookup.profile, body.base);
+		if (conflict) return conflict;
 
-		// Delete all existing diffs for this profile
-		statements.push(DB.prepare('DELETE FROM diffs WHERE profile_id = ?').bind(profileId));
-
-		// Delete all existing stars for this profile
-		statements.push(DB.prepare('DELETE FROM stars WHERE profile_id = ?').bind(profileId));
-
-		// Delete all existing TLDRs for this profile
-		statements.push(DB.prepare('DELETE FROM tldrs WHERE profile_id = ?').bind(profileId));
-
-		// Insert new encrypted diffs
-		if (body.diffs && body.diffs.length > 0) {
-			for (const diff of body.diffs) {
-				statements.push(
-					DB.prepare(
-						`
-						INSERT INTO diffs (id, profile_id, encrypted_data)
-						VALUES (?, ?, ?)
-					`
-					).bind(diff.id, profileId, diff.encrypted_data)
-				);
-			}
-		}
-
-		// Insert new encrypted stars
-		if (body.stars && body.stars.length > 0) {
-			for (const star of body.stars) {
-				statements.push(
-					DB.prepare(
-						`
-						INSERT INTO stars (id, profile_id, encrypted_data)
-						VALUES (?, ?, ?)
-					`
-					).bind(star.id, profileId, star.encrypted_data)
-				);
-			}
-		}
-
-		// Insert new encrypted TLDRs
-		if (body.tldrs && body.tldrs.length > 0) {
-			for (const tldr of body.tldrs) {
-				statements.push(
-					DB.prepare(
-						`
-						INSERT INTO tldrs (id, profile_id, encrypted_data)
-						VALUES (?, ?, ?)
-					`
-					).bind(tldr.id, profileId, tldr.encrypted_data)
-				);
-			}
-		}
+		const statements: D1PreparedStatement[] = [
+			DB.prepare('DELETE FROM diffs WHERE profile_id = ?').bind(profileId),
+			DB.prepare('DELETE FROM stars WHERE profile_id = ?').bind(profileId),
+			DB.prepare('DELETE FROM tldrs WHERE profile_id = ?').bind(profileId),
+			...diffs.map((item) => upsertItem(DB, 'diffs', profileId, item)),
+			...stars.map((item) => upsertItem(DB, 'stars', profileId, item)),
+			...tldrs.map((item) => upsertItem(DB, 'tldrs', profileId, item))
+		];
 
 		// Hash the new password server-side before storing
 		const { hash: serverHash, clientSalt } = await hashPasswordWithSalt(body.new_password_hash);
@@ -133,20 +89,8 @@ export const POST: RequestHandler = async ({ request, params, platform }) => {
 		// Execute all statements atomically
 		await DB.batch(statements);
 
-		return new Response(
-			JSON.stringify({
-				success: true,
-				message: 'Password updated successfully'
-			}),
-			{
-				headers: { 'Content-Type': 'application/json' }
-			}
-		);
-	} catch (error: any) {
-		console.error('Password update error:', error);
-		return new Response(JSON.stringify({ error: error.message || 'Internal server error' }), {
-			status: 500,
-			headers: { 'Content-Type': 'application/json' }
-		});
+		return json({ success: true, message: 'Password updated successfully' });
+	} catch (error) {
+		return errorResponse(error, 'Password update error');
 	}
 };

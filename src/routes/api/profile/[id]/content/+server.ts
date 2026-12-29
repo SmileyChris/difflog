@@ -5,8 +5,9 @@
  */
 
 import type { RequestHandler } from './$types';
-import type { ProfileRow, ContentRequest, ContentResponse } from '../../../types';
+import type { ContentRequest, ContentResponse } from '../../../types';
 import { getProfileOrError, verifyAndUpgrade } from '../../../auth';
+import { LIMITS, errorResponse, readJson } from '../../../http';
 
 export const POST: RequestHandler = async ({ request, params, platform }) => {
 	const DB = platform?.env?.DB;
@@ -20,7 +21,7 @@ export const POST: RequestHandler = async ({ request, params, platform }) => {
 	const profileId = params.id;
 
 	try {
-		const body: ContentRequest = await request.json();
+		const body = await readJson<ContentRequest>(request, LIMITS.PROFILE_BODY);
 
 		if (!body.password_hash) {
 			return new Response(JSON.stringify({ error: 'Password required' }), {
@@ -33,16 +34,14 @@ export const POST: RequestHandler = async ({ request, params, platform }) => {
 		if (lookup.error) return lookup.error;
 		const profile = lookup.profile;
 
-		const auth = await verifyAndUpgrade(DB, profile, profileId, body.password_hash, {
-			resetAttempts: true
-		});
+		const auth = await verifyAndUpgrade(DB, profile, profileId, body.password_hash);
 		if (auth.error) return auth.error;
 
 		// Check if client already has current content (skip fetching if hashes match)
 		const skipDiffs = body.diffs_hash && body.diffs_hash === profile.diffs_hash;
 		const skipStars = body.stars_hash && body.stars_hash === profile.stars_hash;
-		const skipTldrs = body.tldrs_hash && body.tldrs_hash === (profile as ProfileRow).tldrs_hash;
-		const skipKeys = body.keys_hash && body.keys_hash === (profile as ProfileRow).keys_hash;
+		const skipTldrs = body.tldrs_hash && body.tldrs_hash === profile.tldrs_hash;
+		const skipKeys = body.keys_hash && body.keys_hash === profile.keys_hash;
 
 		// Fetch diffs, stars, tldrs only if needed
 		let diffs: { id: string; encrypted_data: string }[] = [];
@@ -85,7 +84,10 @@ export const POST: RequestHandler = async ({ request, params, platform }) => {
 			tldrs_skipped: skipTldrs || undefined,
 			encrypted_api_key: skipKeys ? undefined : profile.encrypted_api_key,
 			keys_skipped: skipKeys || undefined,
-			content_hash: profile.content_hash,
+			diffs_hash: profile.diffs_hash,
+			stars_hash: profile.stars_hash,
+			tldrs_hash: profile.tldrs_hash,
+			keys_hash: profile.keys_hash,
 			salt: profile.salt,
 			// Include profile metadata for sync
 			profile: {
@@ -102,11 +104,7 @@ export const POST: RequestHandler = async ({ request, params, platform }) => {
 		return new Response(JSON.stringify(response), {
 			headers: { 'Content-Type': 'application/json' }
 		});
-	} catch (error: any) {
-		console.error('Content download error:', error);
-		return new Response(JSON.stringify({ error: error.message || 'Internal server error' }), {
-			status: 500,
-			headers: { 'Content-Type': 'application/json' }
-		});
+	} catch (error) {
+		return errorResponse(error, 'Content download error');
 	}
 };

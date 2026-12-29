@@ -7,6 +7,7 @@
 import type { RequestHandler } from './$types';
 import type { CreateProfileRequest, ProfileRow } from '../../types';
 import { verifyAndUpgrade, hashPasswordWithSalt } from '../../auth';
+import { LIMITS, checkProfileFields, checkString, errorResponse, isProfileId, json, readJson } from '../../http';
 
 export const POST: RequestHandler = async ({ request, platform }) => {
 	const DB = platform?.env?.DB;
@@ -18,7 +19,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	}
 
 	try {
-		const body: CreateProfileRequest = await request.json();
+		const body = await readJson<CreateProfileRequest>(request, LIMITS.PROFILE_BODY);
 
 		// Validate required fields
 		if (!body.name || !body.password_hash || !body.encrypted_api_key || !body.salt) {
@@ -27,6 +28,13 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				headers: { 'Content-Type': 'application/json' }
 			});
 		}
+
+		if (body.id && !isProfileId(body.id)) return json({ error: 'Invalid profile ID' }, 400);
+		checkProfileFields(body as unknown as Record<string, unknown>);
+		checkString(body.password_hash, 'password_hash', 500, true);
+		checkString(body.encrypted_api_key, 'encrypted_api_key', 50_000, true);
+		checkString(body.salt, 'salt', 200, true);
+		checkString(body.keys_hash, 'keys_hash', 200);
 
 		// Use provided ID or generate new one
 		const id = body.id || crypto.randomUUID();
@@ -112,11 +120,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			status: 201,
 			headers: { 'Content-Type': 'application/json' }
 		});
-	} catch (error: any) {
-		console.error('Create profile error:', error);
-		return new Response(JSON.stringify({ error: error.message || 'Internal server error' }), {
-			status: 500,
-			headers: { 'Content-Type': 'application/json' }
-		});
+	} catch (error) {
+		return errorResponse(error, 'Create profile error');
 	}
 };

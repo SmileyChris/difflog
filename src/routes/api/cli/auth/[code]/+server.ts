@@ -1,13 +1,7 @@
 import type { RequestHandler } from './$types';
+import { errorResponse, json, readJson } from '../../../http';
 
 const CODE_RE = /^[0-9a-f]{12}$/;
-
-function json(data: unknown, status = 200) {
-	return new Response(JSON.stringify(data), {
-		status,
-		headers: { 'Content-Type': 'application/json' }
-	});
-}
 
 /** GET — CLI polls for encrypted session */
 export const GET: RequestHandler = async ({ params, platform }) => {
@@ -30,14 +24,19 @@ export const POST: RequestHandler = async ({ params, platform, request }) => {
 
 	if (!CODE_RE.test(params.code)) return json({ error: 'Invalid code' }, 400);
 
-	const body = (await request.json()) as { encrypted_session?: string; expires?: number };
+	let body: { encrypted_session?: string; expires?: number };
+	try {
+		body = await readJson(request, 10_000);
+	} catch (error) {
+		return errorResponse(error, 'CLI auth error');
+	}
 	if (!body.encrypted_session || typeof body.encrypted_session !== 'string') {
 		return json({ error: 'Missing encrypted_session' }, 400);
 	}
 
-	// Calculate TTL from expires timestamp (default to 5 min if not provided, max 5 min)
+	// Calculate TTL from expires timestamp (default and max 5 min; KV refuses less than 60s)
 	const ttl = body.expires
-		? Math.min(300, Math.max(1, Math.ceil((body.expires - Date.now()) / 1000)))
+		? Math.min(300, Math.max(60, Math.ceil((body.expires - Date.now()) / 1000)))
 		: 300;
 
 	await KV.put(params.code, body.encrypted_session, { expirationTtl: ttl });

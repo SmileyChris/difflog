@@ -6,6 +6,7 @@
 
 import type { RequestHandler } from './$types';
 import type { ProfileRow } from '../../../types';
+import { errorResponse } from '../../../http';
 
 export const GET: RequestHandler = async ({ params, platform }) => {
 	const DB = platform?.env?.DB;
@@ -49,11 +50,7 @@ export const GET: RequestHandler = async ({ params, platform }) => {
 				headers: { 'Content-Type': 'application/json' }
 			}
 		);
-	} catch (error: any) {
-		console.error('Profile status error:', error);
-		return new Response(JSON.stringify({ error: error.message || 'Internal server error' }), {
-			status: 500,
-			headers: { 'Content-Type': 'application/json' }
-		});
+	} catch (error) {
+		return errorResponse(error, 'Profile status error');
 	}
 };

@@ -5,14 +5,14 @@
  */
 
 import type { RequestHandler } from './$types';
+import { SHARE_CODE_CHARSET, SHARE_CODE_LENGTH } from '$lib/utils/share-code';
+import { isProfileId, readJson } from '../http';
 
-const SAFE_CHARSET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const CODE_LENGTH = 4;
 const TTL_SECONDS = 120;
 
 function generateCode(): string {
-	const bytes = crypto.getRandomValues(new Uint8Array(CODE_LENGTH));
-	return Array.from(bytes, (b) => SAFE_CHARSET[b % SAFE_CHARSET.length]).join('');
+	const bytes = crypto.getRandomValues(new Uint32Array(SHARE_CODE_LENGTH));
+	return Array.from(bytes, (b) => SHARE_CODE_CHARSET[b % SHARE_CODE_CHARSET.length]).join('');
 }
 
 export const POST: RequestHandler = async ({ request, platform }) => {
@@ -26,7 +26,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 
 	let body: { profile_id?: string };
 	try {
-		body = await request.json();
+		body = await readJson(request, 1000);
 	} catch {
 		return new Response(JSON.stringify({ error: 'Invalid JSON' }), {
 			status: 400,
@@ -34,8 +34,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		});
 	}
 
-	if (!body.profile_id) {
-		return new Response(JSON.stringify({ error: 'Missing profile_id' }), {
+	if (!isProfileId(body.profile_id)) {
+		return new Response(JSON.stringify({ error: 'Invalid profile_id' }), {
 			status: 400,
 			headers: { 'Content-Type': 'application/json' }
 		});

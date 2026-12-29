@@ -8,27 +8,39 @@ import type { RequestHandler } from './$types';
 import type { SyncRequest } from '../../../types';
 import { STORAGE_LIMITS } from '../../../types';
 import { getProfileOrError, verifyAndUpgrade } from '../../../auth';
+import { conflictResponse, upsertItem } from '../../../content-store';
+import {
+	LIMITS,
+	checkIds,
+	checkItems,
+	checkProfileFields,
+	checkString,
+	errorResponse,
+	json,
+	readJson
+} from '../../../http';
+
+/** Cloudflare accepts at most this many cache tags per purge */
+const PURGE_BATCH = 30;
 
 export const POST: RequestHandler = async ({ request, params, platform }) => {
 	const DB = platform?.env?.DB;
-	if (!DB) {
-		return new Response(JSON.stringify({ error: 'Database not available' }), {
-			status: 500,
-			headers: { 'Content-Type': 'application/json' }
-		});
-	}
+	if (!DB) return json({ error: 'Database not available' }, 500);
 
 	const profileId = params.id;
 
 	try {
-		const body: SyncRequest = await request.json();
+		const body = await readJson<SyncRequest>(request, LIMITS.SYNC_BODY);
+		if (!body.password_hash) return json({ error: 'Password required' }, 401);
 
-		if (!body.password_hash) {
-			return new Response(JSON.stringify({ error: 'Password required' }), {
-				status: 401,
-				headers: { 'Content-Type': 'application/json' }
-			});
-		}
+		const diffs = checkItems(body.diffs, 'diffs', LIMITS.DIFFS);
+		const stars = checkItems(body.stars, 'stars', LIMITS.STARS);
+		const tldrs = checkItems(body.tldrs, 'tldrs', LIMITS.TLDRS);
+		const deletedDiffIds = checkIds(body.deleted_diff_ids, 'deleted_diff_ids');
+		const deletedStarIds = checkIds(body.deleted_star_ids, 'deleted_star_ids');
+		const deletedTldrIds = checkIds(body.deleted_tldr_ids, 'deleted_tldr_ids');
+		checkString(body.encrypted_api_key, 'encrypted_api_key', 50_000);
+		if (body.profile) checkProfileFields(body.profile);
 
 		const lookup = await getProfileOrError(DB, profileId);
 		if (lookup.error) return lookup.error;
@@ -36,122 +48,76 @@ export const POST: RequestHandler = async ({ request, params, platform }) => {
 		const auth = await verifyAndUpgrade(DB, lookup.profile, profileId, body.password_hash);
 		if (auth.error) return auth.error;
 
-		// Build batch statements
-		const statements: D1PreparedStatement[] = [];
+		const conflict = conflictResponse(lookup.profile, body.base);
+		if (conflict) return conflict;
 
-		// Track diffs for cache purging (public diffs start with '{')
-		const publicDiffIds: string[] = [];
-
-		// Insert/update diffs
-		if (body.diffs && body.diffs.length > 0) {
-			for (const diff of body.diffs) {
-				statements.push(
-					DB.prepare(
-						`
-						INSERT OR REPLACE INTO diffs (id, profile_id, encrypted_data)
-						VALUES (?, ?, ?)
-					`
-					).bind(diff.id, profileId, diff.encrypted_data)
-				);
-				// Track public diffs for cache purging (plaintext JSON starts with '{')
-				if (diff.encrypted_data.startsWith('{')) {
-					publicDiffIds.push(diff.id);
-				}
+		if (stars.length + tldrs.length > 0) {
+			const counts = await DB.prepare(
+				`SELECT (SELECT COUNT(*) FROM stars WHERE profile_id = ?1) AS stars,
+					(SELECT COUNT(*) FROM tldrs WHERE profile_id = ?1) AS tldrs`
+			)
+				.bind(profileId)
+				.first<{ stars: number; tldrs: number }>();
+			if (counts && (counts.stars > LIMITS.STARS || counts.tldrs > LIMITS.TLDRS)) {
+				return json({ error: 'Too many saved items' }, 413);
 			}
 		}
 
-		// Insert/update stars
-		if (body.stars && body.stars.length > 0) {
-			for (const star of body.stars) {
-				statements.push(
-					DB.prepare(
-						`
-						INSERT OR REPLACE INTO stars (id, profile_id, encrypted_data)
-						VALUES (?, ?, ?)
-					`
-					).bind(star.id, profileId, star.encrypted_data)
-				);
-			}
+		const upserts = [
+			...diffs.map((item) => ({ table: 'diffs' as const, item })),
+			...stars.map((item) => ({ table: 'stars' as const, item })),
+			...tldrs.map((item) => ({ table: 'tldrs' as const, item }))
+		];
+		const statements = upserts.map(({ table, item }) => upsertItem(DB, table, profileId, item));
+
+		for (const id of deletedDiffIds) {
+			statements.push(
+				DB.prepare('DELETE FROM diffs WHERE id = ? AND profile_id = ?').bind(id, profileId),
+				// TLDRs belong to a diff and go with it
+				DB.prepare(
+					"DELETE FROM tldrs WHERE profile_id = ?1 AND substr(id, 1, length(?2) + 1) = ?2 || ':'"
+				).bind(profileId, id)
+			);
+		}
+		for (const id of deletedStarIds) {
+			statements.push(DB.prepare('DELETE FROM stars WHERE id = ? AND profile_id = ?').bind(id, profileId));
+		}
+		for (const id of deletedTldrIds) {
+			statements.push(DB.prepare('DELETE FROM tldrs WHERE id = ? AND profile_id = ?').bind(id, profileId));
 		}
 
-		// Insert/update TLDRs
-		if (body.tldrs && body.tldrs.length > 0) {
-			for (const tldr of body.tldrs) {
-				statements.push(
-					DB.prepare(
-						`
-						INSERT OR REPLACE INTO tldrs (id, profile_id, encrypted_data)
-						VALUES (?, ?, ?)
-					`
-					).bind(tldr.id, profileId, tldr.encrypted_data)
-				);
-			}
-		}
-
-		// Delete removed diffs (and cascade TLDRs belonging to those diffs, track for cache purging)
-		if (body.deleted_diff_ids && body.deleted_diff_ids.length > 0) {
-			for (const diffId of body.deleted_diff_ids) {
-				statements.push(
-					DB.prepare('DELETE FROM diffs WHERE id = ? AND profile_id = ?').bind(
-						diffId,
-						profileId
-					)
-				);
-				// Cascade: delete any TLDRs belonging to this diff
-				statements.push(
-					DB.prepare(
-						"DELETE FROM tldrs WHERE profile_id = ? AND id LIKE ? || ':%'"
-					).bind(profileId, diffId)
-				);
-				// Add to purge list in case it was public
-				publicDiffIds.push(diffId);
-			}
-		}
-
-		// Delete removed stars
-		if (body.deleted_star_ids && body.deleted_star_ids.length > 0) {
-			for (const starId of body.deleted_star_ids) {
-				statements.push(
-					DB.prepare('DELETE FROM stars WHERE id = ? AND profile_id = ?').bind(
-						starId,
-						profileId
-					)
-				);
-			}
-		}
-
-		// Delete removed TLDRs
-		if (body.deleted_tldr_ids && body.deleted_tldr_ids.length > 0) {
-			for (const tldrId of body.deleted_tldr_ids) {
-				statements.push(
-					DB.prepare('DELETE FROM tldrs WHERE id = ? AND profile_id = ?').bind(
-						tldrId,
-						profileId
-					)
-				);
-			}
-		}
-
-		// Execute batch
+		// Items refused because their id belongs to another profile
+		const rejected: { diffs: string[]; stars: string[]; tldrs: string[] } = { diffs: [], stars: [], tldrs: [] };
 		if (statements.length > 0) {
-			await DB.batch(statements);
+			const results = await DB.batch(statements);
+			upserts.forEach(({ table, item }, i) => {
+				if (results[i].meta.changes === 0) rejected[table].push(item.id);
+			});
 		}
 
-		// Enforce diff cap: delete oldest diffs beyond MAX_DIFFS
-		await DB.prepare(
+		// Keep the newest MAX_DIFFS and any with a star on them. Clients apply their own
+		// limit; starred diffs don't count here so that this never drops one they kept.
+		if (diffs.length > 0) {
+			await DB.prepare(
+				`
+				DELETE FROM diffs
+				WHERE profile_id = ?1
+					AND id IN (
+						SELECT id FROM diffs
+						WHERE profile_id = ?1
+							AND NOT EXISTS (
+								SELECT 1 FROM stars
+								WHERE stars.profile_id = ?1
+									AND substr(stars.id, 1, length(diffs.id) + 1) = diffs.id || ':'
+							)
+						ORDER BY created_at DESC, rowid ASC
+						LIMIT -1 OFFSET ?2
+					)
 			`
-			DELETE FROM diffs
-			WHERE profile_id = ?
-				AND id NOT IN (
-					SELECT id FROM diffs
-					WHERE profile_id = ?
-					ORDER BY created_at DESC
-					LIMIT ?
-				)
-		`
-		)
-			.bind(profileId, profileId, STORAGE_LIMITS.MAX_DIFFS)
-			.run();
+			)
+				.bind(profileId, STORAGE_LIMITS.MAX_DIFFS)
+				.run();
+		}
 
 		// Use client-provided hashes (client computed over all local content)
 		const updateClauses = [
@@ -230,53 +196,46 @@ export const POST: RequestHandler = async ({ request, params, platform }) => {
 			.bind(...updateValues)
 			.run();
 
-		// Purge cache for public diffs that were modified/deleted
-		// Note: This requires CF_ZONE_ID and CF_API_TOKEN secrets to be configured
-		const cfZoneId = (platform?.env as any)?.CF_ZONE_ID;
-		const cfApiToken = (platform?.env as any)?.CF_API_TOKEN;
-		if (cfZoneId && cfApiToken && publicDiffIds.length > 0) {
-			try {
-				await fetch(`https://api.cloudflare.com/client/v4/zones/${cfZoneId}/purge_cache`, {
-					method: 'POST',
-					headers: {
-						Authorization: `Bearer ${cfApiToken}`,
-						'Content-Type': 'application/json'
-					},
-					body: JSON.stringify({
-						tags: publicDiffIds.map((id) => `diff-${id}`)
+		// Drop cached copies of every diff that changed. That includes ones that were just
+		// made private, which can't be told apart here from ones that never were public.
+		// Requires the CF_ZONE_ID and CF_API_TOKEN secrets.
+		const { CF_ZONE_ID, CF_API_TOKEN } = platform.env as unknown as Record<string, string | undefined>;
+		const changedDiffIds = [...diffs.map((d) => d.id), ...deletedDiffIds];
+		if (CF_ZONE_ID && CF_API_TOKEN && changedDiffIds.length > 0) {
+			const purges = [];
+			for (let i = 0; i < changedDiffIds.length; i += PURGE_BATCH) {
+				purges.push(
+					fetch(`https://api.cloudflare.com/client/v4/zones/${CF_ZONE_ID}/purge_cache`, {
+						method: 'POST',
+						headers: { Authorization: `Bearer ${CF_API_TOKEN}`, 'Content-Type': 'application/json' },
+						body: JSON.stringify({
+							tags: changedDiffIds.slice(i, i + PURGE_BATCH).map((id) => `diff-${id}`)
+						})
 					})
-				});
-			} catch (e) {
-				console.error('Cache purge failed:', e);
-				// Non-fatal - continue with response
+				);
+			}
+			for (const result of await Promise.allSettled(purges)) {
+				if (result.status === 'rejected') console.error('Cache purge failed:', result.reason);
 			}
 		}
 
-		return new Response(
-			JSON.stringify({
-				success: true,
-				diffs_hash: body.diffs_hash,
-				stars_hash: body.stars_hash,
-				tldrs_hash: body.tldrs_hash,
-				synced: {
-					diffs: body.diffs?.length || 0,
-					stars: body.stars?.length || 0,
-					tldrs: body.tldrs?.length || 0,
-					deleted_diffs: body.deleted_diff_ids?.length || 0,
-					deleted_stars: body.deleted_star_ids?.length || 0,
-					deleted_tldrs: body.deleted_tldr_ids?.length || 0
-				}
-			}),
-			{
-				headers: { 'Content-Type': 'application/json' }
+		return json({
+			success: true,
+			diffs_hash: body.diffs_hash,
+			stars_hash: body.stars_hash,
+			tldrs_hash: body.tldrs_hash,
+			rejected,
+			synced: {
+				diffs: diffs.length,
+				stars: stars.length,
+				tldrs: tldrs.length,
+				deleted_diffs: deletedDiffIds.length,
+				deleted_stars: deletedStarIds.length,
+				deleted_tldrs: deletedTldrIds.length
 			}
-		);
-	} catch (error: any) {
-		console.error('Sync error:', error);
-		return new Response(JSON.stringify({ error: error.message || 'Internal server error' }), {
-			status: 500,
-			headers: { 'Content-Type': 'application/json' }
 		});
+	} catch (error) {
+		return errorResponse(error, 'Sync error');
 	}
 };
 
@@ -340,11 +299,7 @@ export const GET: RequestHandler = async ({ url, params, platform }) => {
 				headers: { 'Content-Type': 'application/json' }
 			}
 		);
-	} catch (error: any) {
-		console.error('Sync check error:', error);
-		return new Response(JSON.stringify({ error: error.message || 'Internal server error' }), {
-			status: 500,
-			headers: { 'Content-Type': 'application/json' }
-		});
+	} catch (error) {
+		return errorResponse(error, 'Sync check error');
 	}
 };

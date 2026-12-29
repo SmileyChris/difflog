@@ -7,8 +7,9 @@
 import type { RequestHandler } from './$types';
 import type { ProfileResponse } from '../../types';
 import { getProfileOrError, verifyAndUpgrade } from '../../auth';
+import { LIMITS, checkProfileFields, errorResponse, getCredential, readJson } from '../../http';
 
-export const GET: RequestHandler = async ({ url, params, platform }) => {
+export const GET: RequestHandler = async ({ request, url, params, platform }) => {
 	const DB = platform?.env?.DB;
 	if (!DB) {
 		return new Response(JSON.stringify({ error: 'Database not available' }), {
@@ -20,7 +21,7 @@ export const GET: RequestHandler = async ({ url, params, platform }) => {
 	const id = params.id;
 
 	try {
-		const passwordHash = url.searchParams.get('password_hash');
+		const passwordHash = getCredential(request, url);
 		const includeData = url.searchParams.get('include_data') === 'true';
 
 		if (!passwordHash) {
@@ -34,7 +35,7 @@ export const GET: RequestHandler = async ({ url, params, platform }) => {
 		if (lookup.error) return lookup.error;
 		const profile = lookup.profile;
 
-		const auth = await verifyAndUpgrade(DB, profile, id, passwordHash, { resetAttempts: true });
+		const auth = await verifyAndUpgrade(DB, profile, id, passwordHash);
 		if (auth.error) return auth.error;
 
 		// Append Z to timestamp so JS parses as UTC
@@ -54,7 +55,6 @@ export const GET: RequestHandler = async ({ url, params, platform }) => {
 			depth: profile.depth,
 			custom_focus: profile.custom_focus,
 			resolved_sources: profile.resolved_sources ? JSON.parse(profile.resolved_sources) : null,
-			content_hash: profile.content_hash,
 			content_updated_at: contentUpdatedAt
 		};
 
@@ -79,12 +79,8 @@ export const GET: RequestHandler = async ({ url, params, platform }) => {
 		return new Response(JSON.stringify(response), {
 			headers: { 'Content-Type': 'application/json' }
 		});
-	} catch (error: any) {
-		console.error('Get profile error:', error);
-		return new Response(JSON.stringify({ error: error.message || 'Internal server error' }), {
-			status: 500,
-			headers: { 'Content-Type': 'application/json' }
-		});
+	} catch (error) {
+		return errorResponse(error, 'Get profile error');
 	}
 };
 
@@ -100,7 +96,8 @@ export const PUT: RequestHandler = async ({ request, params, platform }) => {
 	const id = params.id;
 
 	try {
-		const body = await request.json();
+		const body = await readJson<Record<string, any>>(request, LIMITS.PROFILE_BODY);
+		checkProfileFields(body);
 		const { password_hash, ...updates } = body;
 
 		if (!password_hash) {
@@ -154,16 +151,12 @@ export const PUT: RequestHandler = async ({ request, params, platform }) => {
 		return new Response(JSON.stringify({ success: true }), {
 			headers: { 'Content-Type': 'application/json' }
 		});
-	} catch (error: any) {
-		console.error('Update profile error:', error);
-		return new Response(JSON.stringify({ error: error.message || 'Internal server error' }), {
-			status: 500,
-			headers: { 'Content-Type': 'application/json' }
-		});
+	} catch (error) {
+		return errorResponse(error, 'Update profile error');
 	}
 };
 
-export const DELETE: RequestHandler = async ({ url, params, platform }) => {
+export const DELETE: RequestHandler = async ({ request, url, params, platform }) => {
 	const DB = platform?.env?.DB;
 	if (!DB) {
 		return new Response(JSON.stringify({ error: 'Database not available' }), {
@@ -175,7 +168,7 @@ export const DELETE: RequestHandler = async ({ url, params, platform }) => {
 	const id = params.id;
 
 	try {
-		const passwordHash = url.searchParams.get('password_hash');
+		const passwordHash = getCredential(request, url);
 
 		if (!passwordHash) {
 			return new Response(JSON.stringify({ error: 'Password required' }), {
@@ -196,11 +189,7 @@ export const DELETE: RequestHandler = async ({ url, params, platform }) => {
 		return new Response(JSON.stringify({ success: true }), {
 			headers: { 'Content-Type': 'application/json' }
 		});
-	} catch (error: any) {
-		console.error('Delete profile error:', error);
-		return new Response(JSON.stringify({ error: error.message || 'Internal server error' }), {
-			status: 500,
-			headers: { 'Content-Type': 'application/json' }
-		});
+	} catch (error) {
+		return errorResponse(error, 'Delete profile error');
 	}
 };

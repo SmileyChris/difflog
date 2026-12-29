@@ -1,6 +1,6 @@
 /**
  * GET /api/diff/[id]/public
- * Serve a public (unencrypted) diff with long cache headers
+ * Serve a public (unencrypted) diff
  *
  * Public diffs are detected by checking if encrypted_data is valid JSON
  * (starts with '{'), vs encrypted data which is a base64 blob.
@@ -84,7 +84,8 @@ export const GET: RequestHandler = async ({ params, platform }) => {
 		return new Response(JSON.stringify(response), {
 			headers: {
 				'Content-Type': 'application/json',
-				'Cache-Control': 'public, max-age=86400',
+				// Purges reach Cloudflare's cache but not browsers, so keep both short
+				'Cache-Control': 'public, max-age=60, s-maxage=300',
 				'Cache-Tag': `diff-${diffId}`
 			}
 		});

@@ -5,6 +5,7 @@
  */
 
 import type { RequestHandler } from './$types';
+import { SHARE_CODE_LENGTH } from '$lib/utils/share-code';
 
 /** HEAD — check if code is still alive (no consumption) */
 export const HEAD: RequestHandler = async ({ params, platform }) => {
@@ -12,7 +13,7 @@ export const HEAD: RequestHandler = async ({ params, platform }) => {
 	if (!KV) return new Response(null, { status: 500 });
 
 	const code = params.code?.toUpperCase();
-	if (!code || code.length !== 4) return new Response(null, { status: 404 });
+	if (!code || code.length !== SHARE_CODE_LENGTH) return new Response(null, { status: 404 });
 
 	const exists = await KV.get(`share:${code}`);
 	return new Response(null, { status: exists ? 200 : 404 });
@@ -29,7 +30,7 @@ export const GET: RequestHandler = async ({ params, platform }) => {
 	}
 
 	const code = params.code?.toUpperCase();
-	if (!code || code.length !== 4) {
+	if (!code || code.length !== SHARE_CODE_LENGTH) {
 		return new Response(JSON.stringify({ error: 'Invalid or expired share code' }), {
 			status: 404,
 			headers: { 'Content-Type': 'application/json' }

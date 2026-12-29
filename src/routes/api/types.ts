@@ -21,7 +21,6 @@ export interface ProfileRow {
 	tldrs_hash: string | null;
 	keys_hash: string | null;
 	password_salt: string | null;
-	content_hash: string | null;
 	content_updated_at: string | null;
 	failed_attempts: number;
 	lockout_until: string | null;
@@ -80,7 +79,6 @@ export interface ProfileResponse {
 	custom_focus: string | null;
 	resolved_sources: any | null;
 	// Content sync info
-	content_hash: string | null;
 	content_updated_at: string | null;
 	// Encrypted data (client decrypts) - only when include_data=true
 	encrypted_diffs?: string[]; // Array of encrypted JSON blobs
@@ -96,6 +94,8 @@ export interface SyncRequest {
 	deleted_diff_ids?: string[];
 	deleted_star_ids?: string[];
 	deleted_tldr_ids?: string[];
+	// Hashes the client last saw on the server; a mismatch is refused with 409
+	base?: { diffs_hash?: string | null; stars_hash?: string | null; tldrs_hash?: string | null };
 	// Client-computed hashes over all local content
 	diffs_hash?: string;
 	stars_hash?: string;
@@ -135,7 +135,11 @@ export interface ContentResponse {
 	// Encrypted API keys + provider selections blob (included when keys_hash differs)
 	encrypted_api_key?: string;
 	keys_skipped?: boolean;
-	content_hash: string | null;
+	// Hashes stored for the content above
+	diffs_hash: string | null;
+	stars_hash: string | null;
+	tldrs_hash: string | null;
+	keys_hash: string | null;
 	salt: string;
 	// Profile metadata for sync
 	profile?: {

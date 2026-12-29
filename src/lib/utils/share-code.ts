@@ -1,33 +1,27 @@
 /**
  * Temporary share code utilities for profile import
- * Codes are short-lived (3 min), single-use, human-readable
+ * Codes are short-lived (2 min), single-use, human-readable
  */
 
-const SAFE_CHARSET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const CODE_PATTERN = /^[A-Z0-9]{4}$/;
+/** Letters and digits that aren't easily confused with each other */
+export const SHARE_CODE_CHARSET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+export const SHARE_CODE_LENGTH = 8;
+
+const CODE_PATTERN = new RegExp(`^[${SHARE_CODE_CHARSET}]{${SHARE_CODE_LENGTH}}$`);
+
+/** Extract the code from input like `diff-abcd-efgh`: no prefix, no dashes, upper case */
+export function parseShareCode(input: string): string {
+	return input.trim().toUpperCase().replace(/^DIFF-/, '').replace(/[-\s]/g, '');
+}
 
 /** Check if input looks like a share code (with or without diff- prefix) */
 export function isShareCode(input: string): boolean {
-	const normalized = input.trim().toUpperCase();
-	if (normalized === 'DIFF') return false;
-	if (normalized.startsWith('DIFF-')) {
-		return CODE_PATTERN.test(normalized.slice(5));
-	}
-	return CODE_PATTERN.test(normalized);
+	return CODE_PATTERN.test(parseShareCode(input));
 }
 
-/** Extract the 4-char code from input (strips diff- prefix if present) */
-export function parseShareCode(input: string): string {
-	const normalized = input.trim().toUpperCase();
-	if (normalized.startsWith('DIFF-')) {
-		return normalized.slice(5);
-	}
-	return normalized;
-}
-
-/** Format a code for display: diff-XXXX */
+/** Format a code for display: diff-xxxx-xxxx */
 export function formatShareCode(code: string): string {
-	return `diff-${code.toLowerCase()}`;
+	return `diff-${code.toLowerCase().replace(/^(.{4})/, '$1-')}`;
 }
 
 /** Check if a share code is still alive (not consumed or expired) */

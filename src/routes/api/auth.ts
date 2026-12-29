@@ -4,6 +4,7 @@
 
 import type { ProfileRow } from './types';
 import { RATE_LIMIT } from './types';
+import { json } from './http';
 
 const PBKDF2_ITERATIONS = 100_000;
 const SERVER_SALT_BYTES = 16;
@@ -119,33 +120,40 @@ export async function verifyPasswordHash(
 	return { valid: timingSafeEqual(storedKeyB64, derivedKeyB64), legacy: false };
 }
 
-/**
- * Check if profile is currently locked out due to too many failed attempts
- */
 /** Parse a datetime string as UTC (handles both SQLite's '2026-03-20 12:00:00' and ISO '2026-03-20T12:00:00Z') */
 function parseUtc(datetime: string): number {
 	if (datetime.endsWith('Z') || datetime.includes('+')) return new Date(datetime).getTime();
 	return new Date(datetime.replace(' ', 'T') + 'Z').getTime();
 }
 
-export function isLockedOut(profile: ProfileRow): { locked: boolean; remainingSeconds?: number } {
-	if (!profile.lockout_until) return { locked: false };
-	const lockoutTime = parseUtc(profile.lockout_until);
-	const now = Date.now();
-	if (now < lockoutTime) {
-		return { locked: true, remainingSeconds: Math.ceil((lockoutTime - now) / 1000) };
-	}
-	return { locked: false };
+function lockedResponse(remainingSeconds: number): Response {
+	return json(
+		{ error: 'Account locked. Try again later.', locked: true, retry_after_seconds: remainingSeconds },
+		429
+	);
 }
 
 /**
- * Check if we should reset the attempt counter (no attempts in window)
+ * Count an attempt before checking its password, in a single statement. Checking
+ * takes a while, so counting afterwards would let any number of parallel guesses
+ * through before the first failure was recorded.
+ * Returns the attempt's number, or null when no attempts are left.
  */
-export function shouldResetAttempts(profile: ProfileRow): boolean {
-	if (!profile.last_failed_at || profile.failed_attempts === 0) return false;
-	const lastFailed = parseUtc(profile.last_failed_at);
-	const windowMs = RATE_LIMIT.ATTEMPT_WINDOW_MINUTES * 60 * 1000;
-	return Date.now() > lastFailed + windowMs;
+async function reserveAttempt(db: D1Database, profileId: string): Promise<number | null> {
+	const idle = `(last_failed_at IS NULL OR last_failed_at < datetime('now', '-${RATE_LIMIT.ATTEMPT_WINDOW_MINUTES} minutes'))`;
+	const row = await db
+		.prepare(
+			`UPDATE profiles
+			SET failed_attempts = CASE WHEN ${idle} THEN 1 ELSE COALESCE(failed_attempts, 0) + 1 END,
+				last_failed_at = datetime('now')
+			WHERE id = ?1
+				AND (lockout_until IS NULL OR datetime(lockout_until) <= datetime('now'))
+				AND (${idle} OR COALESCE(failed_attempts, 0) < ?2)
+			RETURNING failed_attempts`
+		)
+		.bind(profileId, RATE_LIMIT.MAX_ATTEMPTS)
+		.first<{ failed_attempts: number }>();
+	return row?.failed_attempts ?? null;
 }
 
 /**
@@ -158,71 +166,38 @@ export async function verifyPassword(
 	profileId: string,
 	passwordHash: string
 ): Promise<{ error: Response; legacy?: undefined } | { error: null; legacy: boolean }> {
-	// Check lockout
-	const lockout = isLockedOut(profile);
-	if (lockout.locked) {
-		return {
-			error: new Response(
-				JSON.stringify({
-					error: 'Account locked. Try again later.',
-					locked: true,
-					retry_after_seconds: lockout.remainingSeconds
-				}),
-				{
-					status: 429,
-					headers: { 'Content-Type': 'application/json' }
-				}
-			)
-		};
+	const lockoutSeconds = RATE_LIMIT.LOCKOUT_MINUTES * 60;
+
+	const attempt = await reserveAttempt(db, profileId);
+	if (attempt === null) {
+		const until = profile.lockout_until ? parseUtc(profile.lockout_until) : 0;
+		const remaining = Math.ceil((until - Date.now()) / 1000);
+		return { error: lockedResponse(remaining > 0 ? remaining : lockoutSeconds) };
 	}
 
-	// Reset attempts if outside window (5 min of no failed attempts)
-	if (shouldResetAttempts(profile)) {
-		await db.prepare('UPDATE profiles SET failed_attempts = 0 WHERE id = ?').bind(profileId).run();
-		profile.failed_attempts = 0;
-	}
-
-	// Verify password
 	const { valid, legacy } = await verifyPasswordHash(profile.password_hash, passwordHash);
-	if (!valid) {
-		const newAttempts = (profile.failed_attempts || 0) + 1;
-		const lockoutUntil =
-			newAttempts >= RATE_LIMIT.MAX_ATTEMPTS
-				? new Date(Date.now() + RATE_LIMIT.LOCKOUT_MINUTES * 60 * 1000).toISOString()
-				: null;
-
-		await db
-			.prepare(
-				`
-			UPDATE profiles
-			SET failed_attempts = ?, lockout_until = ?, last_failed_at = datetime('now')
-			WHERE id = ?
-		`
-			)
-			.bind(newAttempts, lockoutUntil, profileId)
-			.run();
-
-		const remaining = RATE_LIMIT.MAX_ATTEMPTS - newAttempts;
-		const body: Record<string, unknown> = {
-			error: 'Invalid password',
-			attempts_remaining: Math.max(0, remaining)
-		};
-		if (remaining <= 0) {
-			body.retry_after_seconds = RATE_LIMIT.LOCKOUT_MINUTES * 60;
-		}
-		return {
-			error: new Response(
-				JSON.stringify(body),
-				{
-					status: 401,
-					headers: { 'Content-Type': 'application/json' }
-				}
-			)
-		};
+	if (valid) {
+		await resetFailedAttempts(db, profileId);
+		return { error: null, legacy };
 	}
 
-	// Password valid
-	return { error: null, legacy };
+	const remaining = Math.max(0, RATE_LIMIT.MAX_ATTEMPTS - attempt);
+	if (remaining === 0) {
+		await db
+			.prepare('UPDATE profiles SET lockout_until = ? WHERE id = ?')
+			.bind(new Date(Date.now() + lockoutSeconds * 1000).toISOString(), profileId)
+			.run();
+	}
+	return {
+		error: json(
+			{
+				error: 'Invalid password',
+				attempts_remaining: remaining,
+				...(remaining === 0 && { retry_after_seconds: lockoutSeconds })
+			},
+			401
+		)
+	};
 }
 
 /**
@@ -281,25 +256,18 @@ export async function getProfileOrError(
 	return { profile };
 }
 
-/**
- * Verify password, optionally upgrade legacy hash, and optionally reset failed attempts.
- * Combines verifyPassword + upgradePasswordHash + resetFailedAttempts into one call.
- */
+/** Verify password and, unless told otherwise, upgrade a legacy hash. */
 export async function verifyAndUpgrade(
 	db: D1Database,
 	profile: ProfileRow,
 	profileId: string,
 	passwordHash: string,
-	options?: { upgrade?: boolean; resetAttempts?: boolean }
+	options?: { upgrade?: boolean }
 ): Promise<{ error: Response } | { error: null; legacy: boolean }> {
-	const { upgrade = true, resetAttempts = false } = options ?? {};
+	const { upgrade = true } = options ?? {};
 
 	const auth = await verifyPassword(db, profile, profileId, passwordHash);
 	if (auth.error) return { error: auth.error };
-
-	if (resetAttempts) {
-		await resetFailedAttempts(db, profileId);
-	}
 
 	if (upgrade && auth.legacy) {
 		await upgradePasswordHash(db, profileId, passwordHash);
