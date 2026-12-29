@@ -3,7 +3,7 @@
  */
 
 import { renderMarkdown } from './render';
-import { parseDiff, flattenTopics, type Topic } from './parser';
+import { parseDiff, flattenTopics, type Category, type Topic } from './parser';
 import { isTopicRead, markTopicRead, toggleTopicRead, isStarred, toggleStar, getStars, getDiffs, saveDiffs, trackDiffModified } from './config';
 import { syncUpload } from './sync';
 import { RESET, DIM, BOLD, CYAN, UNDERLINE, GREEN, BRIGHT_YELLOW, clearScreen, hideCursor, showCursor, openUrl, copyToClipboard } from './ui';

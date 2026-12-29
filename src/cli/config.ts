@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { getPassword } from 'cross-keychain';
 import { PROVIDER_IDS } from '../lib/utils/providers';
-import { SERVICE_NAME } from './ui';
+import { SERVICE_NAME, plain } from './ui';
 import type { Diff, Star, ProfileCore, PendingChanges as SharedPendingChanges, ResolvedMapping } from '../lib/types/sync';
 
 export type { Diff, Star } from '../lib/types/sync';
@@ -133,7 +133,10 @@ export function getProfile(): Profile | null {
 }
 
 export function saveProfile(profile: Profile): void {
-	writeJson('profile.json', profile);
+	// Names and topics can come from another device, and get printed all over the place
+	writeJson('profile.json', JSON.parse(
+		JSON.stringify(profile, (_key, value) => (typeof value === 'string' ? plain(value) : value))
+	));
 }
 
 export function clearProviderSelections(provider: string): void {

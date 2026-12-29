@@ -2,7 +2,7 @@ import { getDiffs, getSession } from '../config';
 import { renderMarkdown } from '../render';
 import { startInteractive, type InteractiveAction } from '../interactive';
 import { formatDiffDate } from '../time';
-import { BIN, showHelp } from '../ui';
+import { BIN, showHelp, plain } from '../ui';
 import { canSync } from '../sync';
 
 export async function showCommand(args: string[], initialTopicIndex?: number): Promise<InteractiveAction> {
@@ -77,7 +77,7 @@ Flags:
 		// eslint-disable-next-line no-constant-condition
 		while (true) {
 			const currentDiff = diffs[currentDiffIndex];
-			const title = currentDiff.title || `Diff ${currentDiff.generated_at}`;
+			const title = plain(currentDiff.title || `Diff ${currentDiff.generated_at}`);
 
 			// Get window_days from metadata or parse from content as fallback
 			let windowDays = currentDiff.window_days;

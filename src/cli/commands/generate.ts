@@ -1,13 +1,13 @@
 import { getProfile, saveProfile, getSession, getDiffs, saveDiffs, getStars, trackDiffModified, forgetDiff, getApiKeys } from '../config';
 import type { ResolvedMapping } from '../../lib/types/sync';
 import { generateDiffContent } from '../../lib/actions/generateDiff';
-import { DEPTHS, type GenerationDepth } from '../../lib/utils/constants';
+import { DEPTHS, parseDepth, type GenerationDepth } from '../../lib/utils/constants';
 import { isConfigurationComplete, STEPS, PROVIDER_LABELS, type ProviderStep } from '../../lib/utils/providers';
 import { canSync, sync, syncUpload } from '../sync';
 import { findPreviousDiff } from '../../lib/utils/time';
 import { capHistory } from '../../lib/utils/sync-core';
 import { BASE } from '../api';
-import { BIN, showHelp, BOLD, RESET, DIM, CYAN, YELLOW } from '../ui';
+import { BIN, showHelp, BOLD, RESET, DIM, CYAN, YELLOW, plain } from '../ui';
 import { timeAgo } from '../time';
 import type { Diff } from '../config';
 
@@ -43,7 +43,7 @@ function showPreGenScreen(
 	}
 	lines.push('');
 	if (lastDiff) {
-		const title = lastDiff.title || 'Untitled';
+		const title = plain(lastDiff.title || 'Untitled');
 		const ago = timeAgo(lastDiff.generated_at);
 		lines.push(`${DIM}Latest${RESET}     ${title}  ${DIM}${ago}${RESET}`);
 	}
@@ -85,7 +85,7 @@ async function interactivePreGen(
 	const trackingText = tracking.length > 0 ? tracking.join(' \u00B7 ') : 'No topics configured';
 	const providersText = getProvidersText(selections);
 
-	const profileDepth = (profile.depth as GenerationDepth) || 'standard';
+	const profileDepth = parseDepth(profile.depth);
 	let depthIndex = DEPTHS.findIndex(d => d.id === profileDepth);
 	if (depthIndex === -1) depthIndex = 1;
 	let replacing = hasTodayDiff;
@@ -192,7 +192,7 @@ Options:
 	const skipInteractive = args.includes('--now') || !process.stdin.isTTY;
 
 	if (skipInteractive) {
-		depth = (profile.depth as GenerationDepth) || 'standard';
+		depth = parseDepth(profile.depth);
 	} else {
 		const result = await interactivePreGen(profile, selections, replacing, existingDiffs[0]);
 		if (result.action === 'cancel') return 'cancel';
@@ -259,7 +259,7 @@ Options:
 		await syncUpload();
 
 		process.stdout.write('\n✓ Diff generated successfully!\n');
-		process.stdout.write(`Title: ${diff.title}\n`);
+		process.stdout.write(`Title: ${plain(diff.title ?? 'Untitled')}\n`);
 		process.stdout.write(`Duration: ${diff.duration_seconds}s\n`);
 		if (diff.cost) {
 			process.stdout.write(`Cost: $${diff.cost.toFixed(4)}\n`);

@@ -1,6 +1,6 @@
 import { getProfile, saveProfile, getConfiguredKeys, trackProfileModified, trackKeysModified } from '../../config';
 import type { GenerationDepth } from '../../../lib/utils/constants';
-import { LANGUAGES, FRAMEWORKS, TOOLS, TOPICS } from '../../../lib/utils/constants';
+import { DEPTHS, parseDepth, LANGUAGES, FRAMEWORKS, TOOLS, TOPICS } from '../../../lib/utils/constants';
 import { getPassword, setPassword, deletePassword } from 'cross-keychain';
 import { estimateDiffCost } from '../../../lib/utils/pricing';
 import { formatAiConfig } from './index';
@@ -62,7 +62,7 @@ function renderMainMenu(selectedSection: number, profile: any) {
 				value = profile.topics?.length ? profile.topics.join(', ') : `${DIM}none${RESET}`;
 				break;
 			case 'depth':
-				const depthVal = profile.depth || 'standard';
+				const depthVal = parseDepth(profile.depth);
 				const focusVal = profile.customFocus ? ` • ${profile.customFocus}` : '';
 				value = depthVal + focusVal;
 				break;
@@ -91,15 +91,15 @@ async function editName(profile: any): Promise<any> {
 }
 
 async function editDepth(profile: any): Promise<any> {
-	const depths: GenerationDepth[] = ['quick', 'standard', 'detailed'];
-	let selectedDepth = depths.indexOf(profile.depth || 'standard');
+	const depths = DEPTHS.map((d) => d.id);
+	let selectedDepth = depths.indexOf(parseDepth(profile.depth));
 	let tempFocus = profile.customFocus || '';
 	let result = profile;
 
 	const DEPTH_DESCRIPTIONS: Record<GenerationDepth, string> = {
 		quick: 'Brief overview, faster generation',
 		standard: 'Balanced depth and detail',
-		detailed: 'Comprehensive coverage, longer'
+		deep: 'Comprehensive coverage, longer'
 	};
 
 	await menuLoop({
@@ -143,7 +143,7 @@ async function editDepth(profile: any): Promise<any> {
 			profile = { ...profile, depth: depths[selectedDepth], customFocus: tempFocus };
 			throw new QuitSignal(profile);
 		}
-	}, depths.indexOf(profile.depth || 'standard'));
+	}, selectedDepth);
 
 	return result;
 }
@@ -154,7 +154,7 @@ async function editList(
 	title: string,
 	options: readonly string[]
 ): Promise<any> {
-	const current = new Set(profile[category] || []);
+	const current = new Set<string>(profile[category] || []);
 	const customItems = Array.from(current).filter(item => !options.includes(item));
 	const allOptions = [...options, ...customItems];
 	let result = profile;
@@ -442,10 +442,11 @@ function hasProfileChanged(original: any, current: any): boolean {
 }
 
 export async function runInteractiveWizard(): Promise<void> {
-	let profile = getProfile();
-	if (!profile) {
+	const saved = getProfile();
+	if (!saved) {
 		throw new Error('No profile found');
 	}
+	let profile = saved;
 
 	const originalProfile = JSON.parse(JSON.stringify(profile)); // Deep clone
 	const sections: Section[] = ['name', 'ai', 'languages', 'frameworks', 'tools', 'topics', 'depth'];

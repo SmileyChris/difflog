@@ -1,6 +1,6 @@
 import { getDiffs, getSession } from '../config';
 import { timeAgo } from '../time';
-import { BIN, showHelp } from '../ui';
+import { BIN, showHelp, plain } from '../ui';
 
 export function lsCommand(args: string[]): void {
 	showHelp(args, `List cached diffs
@@ -27,7 +27,7 @@ Usage: ${BIN} ls
 		const diff = diffs[i];
 		const idx = String(i + 1).padStart(idxWidth);
 		const ago = timeAgo(diff.generated_at);
-		const title = diff.title || diff.content.split('\n').find(l => l.startsWith('# '))?.replace(/^#\s+/, '') || 'Untitled';
+		const title = plain(diff.title || diff.content.split('\n').find(l => l.startsWith('# '))?.replace(/^#\s+/, '') || 'Untitled');
 
 		process.stdout.write(`  ${idx}  ${ago.padEnd(16)}  ${title}\n`);
 	}

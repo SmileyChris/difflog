@@ -1,7 +1,7 @@
 import { getDiffs, getStars, getReadState, type Diff, type Star } from '../config';
 import { parseDiff, flattenTopics } from '../parser';
 import { timeAgo } from '../time';
-import { RESET, DIM, BOLD, CYAN, BRIGHT_YELLOW, clearScreen, hideCursor, showCursor, readKey } from '../ui';
+import { RESET, DIM, BOLD, CYAN, BRIGHT_YELLOW, clearScreen, hideCursor, showCursor, readKey, plain } from '../ui';
 
 export type ArchiveAction = 'quit' | 'back' | 'open-diff' | 'generate';
 
@@ -55,7 +55,7 @@ export async function archiveCommand(): Promise<ArchiveResult> {
 	if (!process.stdin.isTTY || !process.stdout.isTTY) {
 		for (let i = 0; i < diffs.length; i++) {
 			const diff = diffs[i];
-			const title = diff.title || 'Untitled';
+			const title = plain(diff.title || 'Untitled');
 			const ago = timeAgo(diff.generated_at);
 			process.stdout.write(`  ${i + 1}  ${ago.padEnd(16)}  ${title}\n`);
 		}
@@ -145,7 +145,7 @@ export async function archiveCommand(): Promise<ArchiveResult> {
 
 			if (row.type === 'diff') {
 				const { diff } = row;
-				const title = diff.title || 'Untitled';
+				const title = plain(diff.title || 'Untitled');
 				const ago = timeAgo(diff.generated_at);
 
 				if (showStars) {

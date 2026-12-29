@@ -1,5 +1,5 @@
 import { getProfile, saveProfile, trackProfileModified } from '../../config';
-import type { GenerationDepth } from '../../../lib/utils/constants';
+import { DEPTHS, parseDepth } from '../../../lib/utils/constants';
 import { showTopics, handleTopics } from './topics';
 import { showAiConfig, handleAi } from './ai';
 import { runInteractiveWizard } from './interactive';
@@ -54,7 +54,7 @@ async function showStatus(): Promise<void> {
 	process.stdout.write(`${DIM}AI:${RESET} ${formatAiConfig(profile.providerSelections)}\n\n`);
 
 	// Depth
-	process.stdout.write(`${DIM}Depth:${RESET} ${profile.depth || 'standard'}\n\n`);
+	process.stdout.write(`${DIM}Depth:${RESET} ${parseDepth(profile.depth)}\n\n`);
 
 	// Show topics
 	await showTopics();
@@ -89,13 +89,14 @@ async function editDepth(depth?: string): Promise<void> {
 
 	// If depth provided as argument, use it
 	if (depth) {
-		if (['quick', 'standard', 'detailed'].includes(depth)) {
-			saveProfile({ ...profile, depth: depth as GenerationDepth });
+		if (depth === 'detailed' || DEPTHS.some((d) => d.id === depth)) {
+			depth = parseDepth(depth);
+			saveProfile({ ...profile, depth: parseDepth(depth) });
 			trackProfileModified();
 			await syncUpload();
 			process.stdout.write(`${GREEN}✓${RESET} Depth set to: ${BOLD}${depth}${RESET}\n`);
 		} else {
-			process.stdout.write(`${BRIGHT_YELLOW}!${RESET} Invalid depth. Use: quick, standard, or detailed\n`);
+			process.stdout.write(`${BRIGHT_YELLOW}!${RESET} Invalid depth. Use: quick, standard, or deep\n`);
 		}
 		return;
 	}
@@ -103,10 +104,10 @@ async function editDepth(depth?: string): Promise<void> {
 	// Interactive depth selection
 	clearScreen();
 	process.stdout.write(`${BOLD}${GREEN}Generation Depth${RESET}\n\n`);
-	process.stdout.write(`${DIM}Current:${RESET} ${profile.depth || 'standard'}\n\n`);
+	process.stdout.write(`${DIM}Current:${RESET} ${parseDepth(profile.depth)}\n\n`);
 
-	const depths: GenerationDepth[] = ['quick', 'standard', 'detailed'];
-	let selected = depths.indexOf(profile.depth || 'standard');
+	const depths = DEPTHS.map((d) => d.id);
+	let selected = depths.indexOf(parseDepth(profile.depth));
 
 	hideCursor();
 
@@ -167,7 +168,7 @@ Usage: ${BIN} config [command]
 Commands:
   ${BIN} config                                Interactive wizard
   ${BIN} config name                           Edit profile name
-  ${BIN} config depth [quick|standard|detailed]  Set generation depth
+  ${BIN} config depth [quick|standard|deep]  Set generation depth
   ${BIN} config topics add <category> <items...>    Add languages/frameworks/tools/topics
   ${BIN} config topics rm <category> <items...>     Remove items
   ${BIN} config topics focus <string|none>     Set custom focus
@@ -198,8 +199,7 @@ Examples:
 		}
 
 		// Generate profile ID
-		const { randomBytes } = await import('crypto');
-		const profileId = randomBytes(16).toString('hex');
+		const profileId = crypto.randomUUID();
 
 		// Create minimal profile
 		profile = {
@@ -220,7 +220,7 @@ Examples:
 
 		// Create session (no password salt - this is a local-only profile)
 		const { saveSession } = await import('../../config');
-		saveSession({ profileId });
+		saveSession({ profileId, password: '', passwordSalt: '', salt: '' });
 		saveProfile(profile);
 
 		clearScreen();

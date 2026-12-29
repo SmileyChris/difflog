@@ -21,6 +21,15 @@ export const BRIGHT_YELLOW = '\x1b[93m';
 export const BRIGHT_BLUE = '\x1b[94m';
 export const BRIGHT_WHITE = '\x1b[97m';
 
+/**
+ * Make text from a model, the server or another device safe to print: without
+ * the control characters that move the cursor, set the clipboard or rewrite
+ * what's on screen, and without the ones that reverse the reading direction.
+ */
+export function plain(text: string): string {
+	return text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '');
+}
+
 // Keychain service name
 export const SERVICE_NAME = 'difflog-cli';
 
@@ -119,8 +128,20 @@ export function copyToClipboard(text: string): boolean {
 	}
 }
 
-/** Open URL in default browser */
-export function openUrl(url: string): void {
+/** The URL to hand to the system's opener, or null if it isn't a web page */
+export function webUrl(url: string): string | null {
+	try {
+		const parsed = new URL(url);
+		return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Open a web page in the default browser. Ignores anything else, like `file:` or an app's own scheme. */
+export function openUrl(link: string): void {
+	const url = webUrl(link);
+	if (!url) return;
 	const platform = process.platform;
 	let command: string;
 	let args: string[];
@@ -129,17 +150,17 @@ export function openUrl(url: string): void {
 		command = 'open';
 		args = [url];
 	} else if (platform === 'win32') {
-		command = 'cmd';
-		args = ['/c', 'start', url];
+		// Not `cmd /c start`, which would run anything after an `&` in the URL
+		command = 'rundll32';
+		args = ['url.dll,FileProtocolHandler', url];
 	} else {
 		command = 'xdg-open';
 		args = [url];
 	}
 
-	spawn(command, args, {
-		detached: true,
-		stdio: 'ignore'
-	}).unref();
+	const child = spawn(command, args, { detached: true, stdio: 'ignore' });
+	child.on('error', () => {}); // no opener installed
+	child.unref();
 }
 
 /** Read a line from stdin with raw mode. Returns null on Esc/Ctrl+C. */

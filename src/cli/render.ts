@@ -3,7 +3,7 @@
  * Handles headers, rules, list items, bold, inline code, and links.
  */
 
-import { RESET, BOLD, DIM, ITALIC, UNDERLINE, CYAN, YELLOW, GREEN, MAGENTA, BRIGHT_BLUE, BRIGHT_YELLOW } from './ui';
+import { plain, RESET, BOLD, DIM, ITALIC, UNDERLINE, CYAN, YELLOW, GREEN, MAGENTA, BRIGHT_BLUE, BRIGHT_YELLOW } from './ui';
 
 /** Apply inline formatting: bold, code, links */
 function formatInline(text: string, highlightLinkIndex?: number): string {
@@ -43,7 +43,7 @@ export function renderMarkdown(
 	interactive: boolean = false,
 	starred: boolean = false
 ): string {
-	const lines = markdown.split('\n');
+	const lines = plain(markdown).split('\n');
 	const output: string[] = [];
 	let inCodeBlock = false;
 

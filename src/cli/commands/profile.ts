@@ -3,6 +3,8 @@ import type { Session } from '../config';
 import { API, canSync, getSyncProfile, sync } from '../sync';
 import { createEmptyPending, deleteProfileFromServer, hasPendingChanges, shareProfile, starId, updatePassword, type Profile as SyncProfile } from '../../lib/utils/sync';
 import { formatAiConfig } from './config/index';
+import { checkNewPassword } from '../../lib/utils/password';
+import { parseDepth } from '../../lib/utils/constants';
 import { PROVIDER_LABELS } from '../../lib/utils/providers';
 import { timeAgo } from '../time';
 import { RESET, DIM, BOLD, GREEN, RED, BRIGHT_YELLOW, BIN, showHelp, prompt } from '../ui';
@@ -22,7 +24,7 @@ async function showInfo(session: Session, verbose = false): Promise<void> {
 	process.stdout.write(`  ${DIM}Name:${RESET}   ${profile.name}\n`);
 	process.stdout.write(`  ${DIM}ID:${RESET}     ${session.profileId.slice(0, 8)}...\n`);
 	process.stdout.write(`  ${DIM}Diffs:${RESET}  ${diffs.length}\n`);
-	process.stdout.write(`  ${DIM}Depth:${RESET}  ${profile.depth || 'standard'}\n`);
+	process.stdout.write(`  ${DIM}Depth:${RESET}  ${parseDepth(profile.depth)}\n`);
 
 	const configuredKeys = await getConfiguredKeys();
 	if (configuredKeys.size > 0) {
@@ -70,6 +72,13 @@ async function showInfo(session: Session, verbose = false): Promise<void> {
 	process.stdout.write('\n');
 }
 
+function requireGoodPassword(password: string): void {
+	const problem = checkNewPassword(password);
+	if (!problem) return;
+	process.stderr.write(`${problem}\n`);
+	process.exit(1);
+}
+
 async function shareCommand(session: Session): Promise<void> {
 	if (canSync()) {
 		process.stderr.write('Profile is already shared.\n');
@@ -92,10 +101,7 @@ async function shareCommand(session: Session): Promise<void> {
 
 	// Prompt for password
 	const password = await prompt('  Enter a sync password: ', true);
-	if (!password) {
-		process.stderr.write('Password is required.\n');
-		process.exit(1);
-	}
+	requireGoodPassword(password);
 
 	const confirm = await prompt('  Confirm password: ', true);
 	if (password !== confirm) {
@@ -151,10 +157,7 @@ async function passwordCommand(session: Session): Promise<void> {
 
 	// Prompt for new password
 	const newPassword = await prompt('  New password: ', true);
-	if (!newPassword) {
-		process.stderr.write('Password is required.\n');
-		process.exit(1);
-	}
+	requireGoodPassword(newPassword);
 
 	const confirm = await prompt('  Confirm new password: ', true);
 	if (newPassword !== confirm) {

@@ -3,6 +3,7 @@
  */
 
 import { LIST_MARKER } from '../lib/utils/constants';
+import { plain } from './ui';
 
 const listStartRe = new RegExp(`^\\s*${LIST_MARKER}\\s`);
 
@@ -41,7 +42,7 @@ function extractLinks(text: string): Array<{ text: string; url: string }> {
  * Parse a markdown diff into categories and topics.
  */
 export function parseDiff(markdown: string): ParsedDiff {
-	const lines = markdown.split('\n');
+	const lines = plain(markdown).split('\n');
 	const categories: Category[] = [];
 	let preamble: string[] = [];
 	let currentCategory: Category | null = null;
