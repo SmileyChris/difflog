@@ -200,8 +200,8 @@ sequenceDiagram
         C->>F: Fetch feeds (grouped by source)
     end
     AI-->>C: Web search results
-    F-->>C: Releases, advisories, HN, Lobsters, GitHub, Dev.to items
-    C->>AI: Curate HN/Lobsters for relevance (curation provider)
+    F-->>C: Releases, advisories, HN, Lobsters, Lemmy, GitHub, Dev.to items
+    C->>AI: Curate HN/Lobsters/Lemmy for relevance (curation provider)
     AI-->>C: Filtered feed items
     C->>C: Build prompt with web results + curated feeds
     C->>AI: Generate diff (synthesis provider)

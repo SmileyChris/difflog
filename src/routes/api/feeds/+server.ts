@@ -13,11 +13,12 @@ const FETCH_TIMEOUT = 8000;
 const CACHE_SECONDS = 600;
 const DAY = 86_400_000;
 
-// Workers allow 50 outgoing requests per call. These keep the total around 40.
+// Workers allow 50 outgoing requests per call. These keep the total under 45.
 const MAX_DEVTO_TAGS = 8;
 const MAX_RELEASE_SOURCES = 24;
 const MAX_GITHUB_LANGUAGES = 3;
 
+const LEMMY = 'https://programming.dev';
 const HEADERS = { 'User-Agent': 'Difflog/1.0', Accept: 'application/json' };
 
 /** Fetch with a timeout, sharing answers between users for a few minutes. */
@@ -85,6 +86,29 @@ async function fetchLobsters(path: string): Promise<FeedItem[]> {
 	});
 }
 
+/** Popular links from a Lemmy community, read through one server that follows them all. */
+async function fetchLemmy(community: string, windowDays: number): Promise<FeedItem[]> {
+	const { posts } = await getJson<{
+		posts: {
+			post: { id: number; name: string; url?: string; url_content_type?: string; published: string; nsfw?: boolean };
+			counts: { score: number };
+		}[];
+	}>(`${LEMMY}/api/v3/post/list?community_name=${community}&sort=${windowDays > 1 ? 'TopWeek' : 'TopDay'}&limit=50`);
+
+	// Posts without a link are mostly questions, and pictures mostly jokes
+	return posts.filter(({ post, counts }) =>
+		post.url && !post.nsfw && counts.score >= 20 &&
+		!/^(image|video)\//.test(post.url_content_type ?? '') && !/\/pictrs\/|\/image_proxy/.test(post.url)
+	).map(({ post, counts }) => ({
+		title: post.name,
+		url: post.url!,
+		discussionUrl: `${LEMMY}/post/${post.id}`,
+		score: counts.score,
+		source: 'Lemmy',
+		date: Date.parse(post.published)
+	}));
+}
+
 /** New repositories, by stars */
 async function fetchGitHubRepos(language: string, since: number, count: number): Promise<FeedItem[]> {
 	const query = `created:>${isoDay(since)}${language ? ` language:"${language.toLowerCase()}"` : ''}`;
@@ -124,7 +148,8 @@ async function fetchDevTo(tags: string[], windowDays: number): Promise<FeedItem[
 }
 
 const REPO = /^[\w.-]+\/[\w.-]+$/;
-const PRERELEASE = /snapshot|nightly|canary|insiders|alpha|\bdev/i;
+// Words, and short forms such as 3.16.0a3, go1.28rc1 and 16.0.0-next.2
+const PRERELEASE = /snapshot|nightly|canary|insiders|preview|alpha|beta|\bdev|\brc\b|-next\b|\d[-._ ]?(a|b|rc)[-.]?\d/i;
 
 const unescapeXml = (text: string) =>
 	text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
@@ -139,7 +164,7 @@ async function fetchReleases(name: string, from: string, since: number): Promise
 			const date = Date.parse(entry.match(/<updated>([^<]+)<\/updated>/)?.[1] ?? '');
 			if (!title || !url || !(date >= since) || PRERELEASE.test(title)) return [];
 			return [{ title: title.toLowerCase().includes(name.toLowerCase()) ? title : `${name} ${title}`, url, source: 'Release', date }];
-		}).slice(0, 3);
+		}).slice(0, 4);
 	}
 
 	const { result } = await getJson<{
@@ -220,11 +245,13 @@ export const POST: RequestHandler = async ({ request }) => {
 		const languages = profile.languages!.length > 0 ? profile.languages!.slice(0, MAX_GITHUB_LANGUAGES) : [''];
 		const perLanguage = Math.max(3, Math.floor(10 / languages.length));
 		const devtoTags = sources.devtoTags.length > 0 ? sources.devtoTags.slice(0, MAX_DEVTO_TAGS) : ['programming'];
-		const lobstersPaths = ['hottest', ...(sources.lobstersTags.length > 0 ? [`t/${sources.lobstersTags.map(encodeURIComponent).join(',')}`] : [])];
+		// Known tags only, so nothing to escape. Lobsters answers 404 to `rust,c%2B%2B`.
+		const lobstersPaths = ['hottest', ...(sources.lobstersTags.length > 0 ? [`t/${sources.lobstersTags.join(',')}`] : [])];
 
-		const [hn, lobsters, github, devto, releases, advisories] = await Promise.all([
+		const [hn, lobsters, lemmy, github, devto, releases, advisories] = await Promise.all([
 			collect([fetchHackerNews(since)]),
 			collect(lobstersPaths.map(fetchLobsters)),
+			collect(sources.lemmyCommunities.map((community) => fetchLemmy(community, windowDays))),
 			collect(languages.map((language) => fetchGitHubRepos(language, since, perLanguage))),
 			fetchDevTo(devtoTags, windowDays),
 			collect(sources.releases.slice(0, MAX_RELEASE_SOURCES).map((r) => fetchReleases(r.name, r.from, since))),
@@ -243,6 +270,7 @@ export const POST: RequestHandler = async ({ request }) => {
 			advisories: fresh(advisories, since - DAY),
 			hn: fresh(hn),
 			lobsters: fresh(lobsters).slice(0, 30),
+			lemmy: fresh(lemmy).slice(0, 30),
 			github: fresh(github, since - DAY),
 			devto: fresh(devto)
 		};

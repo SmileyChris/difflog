@@ -211,7 +211,7 @@ export async function generateDiffContent(options: GenerateOptions): Promise<Gen
 				});
 				if (!res.ok) return [];
 				const { feeds = {} } = (await res.json()) as { feeds?: Feeds };
-				const general = [...(feeds.hn || []), ...(feeds.lobsters || [])];
+				const general = [...(feeds.hn || []), ...(feeds.lobsters || []), ...(feeds.lemmy || [])];
 				return [
 					...(await curateGeneralFeeds(keys, general, currentProfile, curationProvider, curationModel, onCost)),
 					...(feeds.devto || []),

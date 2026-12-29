@@ -57,7 +57,7 @@ graph LR
 
 When users add custom languages, frameworks, tools, or topics not in the predefined mappings, the curation provider resolves them to feed sources.
 
-Every built-in choice has its sources in `src/lib/utils/sources.ts`: Lobsters and Dev.to tags, where its releases are announced, and the packages to check for security advisories.
+Every built-in choice has its sources in `src/lib/utils/sources.ts`: Lobsters and Dev.to tags, Lemmy communities, where its releases are announced, and the packages to check for security advisories.
 
 **Custom items** (anything not in that map) are resolved via `resolveSourcesForItem()` in `src/lib/utils/feeds.ts`:
 
@@ -76,11 +76,11 @@ Resolved mappings are cached in `profile.resolvedMappings` to avoid repeated API
 
 ### 2. Feed Curation (curation provider)
 
-General feeds (Hacker News, Lobsters) contain broad tech news. Before including them in the prompt, the curation provider filters for relevance to the user's profile.
+General feeds (Hacker News, Lobsters, Lemmy) contain broad tech news. Before including them in the prompt, the curation provider filters for relevance to the user's profile.
 
 **Process** (`curateGeneralFeeds()` in `src/lib/utils/feeds.ts`):
 
-1. Format all HN + Lobsters items with indices
+1. Format all HN, Lobsters and Lemmy items with indices
 2. Send to curation provider with profile context
 3. Provider returns indices of relevant items
 4. Only selected items are included in the prompt

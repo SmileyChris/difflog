@@ -89,7 +89,7 @@ Local-first with optional password-protected cloud sync via Cloudflare D1. All d
 - `src/lib/utils/providers.ts` — Provider capabilities and step configuration
 - `src/lib/utils/llm.ts` — Multi-provider LLM abstraction (curation + synthesis)
 - `src/lib/utils/sources.ts` — Feed sources for every built-in language, framework, tool and topic
-- `src/routes/api/feeds/+server.ts` — Fetches HN, Lobsters, GitHub, Dev.to, releases and security advisories
+- `src/routes/api/feeds/+server.ts` — Fetches HN, Lobsters, Lemmy, GitHub, Dev.to, releases and security advisories
 - `src/lib/utils/search.ts` — Web search providers (Serper, Perplexity, OpenAI, Anthropic)
 - `src/lib/utils/prompt.ts` — Prompt construction for diff generation
 - `src/lib/utils/sync-core.ts` — Merging, encrypting and tracking changes, shared by the web app and the CLI

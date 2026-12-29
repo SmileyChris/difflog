@@ -45,10 +45,11 @@ Fetch developer news for a profile. **No auth required.**
 
 | Key | Source |
 |-----|--------|
-| `releases` | New versions, from endoflife.date or a repository's GitHub releases. Prereleases are left out. |
+| `releases` | New versions, from the project's GitHub releases or endoflife.date. Prereleases are left out. |
 | `advisories` | GitHub security advisories for the packages the profile uses |
 | `hn` | Hacker News stories from the whole window, via Algolia |
 | `lobsters` | Lobsters hottest, plus stories with matching tags |
+| `lemmy` | Popular links from Lemmy's programming community, plus Linux, self-hosting and open source where they fit the profile |
 | `github` | Popular new repositories |
 | `devto` | Dev.to articles with matching tags |
 
@@ -56,7 +57,7 @@ Items have `title`, `url`, `score` and `source`, and where known `date` (Unix mi
 
 A source that fails is returned as an empty list, so one outage doesn't stop a diff. Upstream responses are cached for 10 minutes. The endpoint is for this site only and sends no CORS headers.
 
-The client has the curation provider pick the relevant `hn` and `lobsters` items. The other sources already match the profile.
+The client has the curation provider pick the relevant `hn`, `lobsters` and `lemmy` items. The other sources already match the profile.
 
 ## `GET /api/fetch-article?url=...`
 

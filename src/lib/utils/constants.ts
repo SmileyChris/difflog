@@ -25,7 +25,7 @@ export const DEPTH_TOKEN_LIMITS: Record<string, number> = {
 };
 
 export const SCAN_MESSAGES = [
-  { text: "Scanning HN, Lobsters, GitHub, Dev.to...", icon: "\uD83D\uDCE1" },
+  { text: "Scanning HN, Lobsters, Lemmy, GitHub, Dev.to...", icon: "\uD83D\uDCE1" },
   { text: "Analyzing your tech interests...", icon: "\uD83D\uDD0D" },
   { text: "Recalling what's new in your stack...", icon: "\uD83E\uDDE0" },
   { text: "Separating hype from substance...", icon: "\uD83C\uDFAD" },

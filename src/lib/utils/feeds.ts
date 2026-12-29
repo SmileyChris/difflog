@@ -13,7 +13,7 @@ interface Profile extends TrackedItems {
 export interface FeedItem {
   title: string;
   url: string;
-  discussionUrl?: string; // HN or Lobsters comments
+  discussionUrl?: string; // HN, Lobsters or Lemmy comments
   score?: number;
   source: string;
   date?: number; // epoch ms
@@ -25,6 +25,7 @@ export interface Feeds {
   advisories?: FeedItem[];
   hn?: FeedItem[];
   lobsters?: FeedItem[];
+  lemmy?: FeedItem[];
   github?: FeedItem[];
   devto?: FeedItem[];
 }
@@ -92,7 +93,7 @@ Prefer specific tags over broad ones. Use an empty list when nothing fits.`;
 }
 
 /**
- * Filter general feed items (HN, Lobsters) for relevance to user's profile.
+ * Filter general feed items (HN, Lobsters, Lemmy) for relevance to user's profile.
  * Uses cheapest available LLM to quickly determine which items are worth including.
  */
 export async function curateGeneralFeeds(

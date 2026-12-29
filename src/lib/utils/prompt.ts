@@ -47,7 +47,7 @@ FORMAT:
 - IMPORTANT: Make the headline itself a link. The bold text should BE the link:
   CORRECT: **[Django 6.0 Released](https://djangoproject.com/...)** — description
   WRONG: **Django 6.0 Released** ([link](url)) — description
-- When a discussion thread exists (HN, Lobsters), add score after the linked headline:
+- When a discussion thread exists (HN, Lobsters, Lemmy), add score after the linked headline:
   **[Rust 1.80 Released](https://blog.rust-lang.org/...)** (142 [HN](https://news.ycombinator.com/item?id=...) pts) — description
 - For self-posts where the URL IS the discussion, just name the source in the score:
   **[Ask HN: What are you working on?](https://news.ycombinator.com/item?id=...)** (42 HN pts) — description

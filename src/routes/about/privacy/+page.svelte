@@ -51,7 +51,7 @@
 		<p>diff·log interacts with the following external services:</p>
 		<ul>
 			<li><strong>AI and search providers</strong> (Anthropic, OpenAI, Google Gemini, DeepSeek, Perplexity, Serper) — Only the ones you choose. Your browser sends them your interests, custom focus, the news we found and the headlines of your previous diff. Their own privacy policies apply; we don't see these requests.</li>
-			<li><strong>News sources</strong> (Hacker News, Lobsters, GitHub, Dev.to, endoflife.date) — Our server fetches these. It gets your list of interests to know what to look for, doesn't store it, and doesn't pass on who you are.</li>
+			<li><strong>News sources</strong> (Hacker News, Lobsters, Lemmy, GitHub, Dev.to, endoflife.date) — Our server fetches these. It gets your list of interests to know what to look for, doesn't store it, and doesn't pass on who you are.</li>
 			<li><strong>Jina Reader</strong> — When you ask for the TLDR of an article, your browser sends its address to r.jina.ai to get the text. If that fails, our server fetches the article.</li>
 			<li><strong>Cloudflare</strong> — For hosting, optional sync storage, and privacy-first web analytics.</li>
 		</ul>
