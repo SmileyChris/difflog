@@ -118,13 +118,18 @@ describe('Perplexity', () => {
     const calls = mockFetch({ results: [
       { title: 'A', url: 'https://a', snippet: 'one\n\ntwo' },
       { title: 'A again', url: 'https://a', snippet: 'dup' },
+      { title: 'Old', url: 'https://old', snippet: 'x', date: '2020-01-01' },
     ] });
+    let cost = 0;
     const results = await searchWithPerplexity('k', {
-      languages: ['Rust', 'Go', 'Zig'], topics: ['AI', 'Security'],
-    }, 7);
+      languages: ['Rust', 'Go', 'Zig'], frameworks: ['React'], topics: ['AI', 'Security'],
+    }, { windowDays: 2, onCost: usd => { cost += usd; } });
     expect(results).toEqual([{ title: 'A', url: 'https://a', snippet: 'one two' }]);
     expect(calls[0].body.query).toHaveLength(5);
-    expect(calls[0].body.search_recency_filter).toBe('week');
+    expect(calls[0].body.search_type).toBe('fast');
+    const start = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10).split('-');
+    expect(calls[0].body.search_after_date_filter).toBe(`${start[1]}/${start[2]}/${start[0]}`);
+    expect(cost).toBeCloseTo(0.001); // one request, however many queries
   });
 });
 
@@ -187,7 +192,7 @@ describe('OpenAI', () => {
 
   test('search honours the selected provider', async () => {
     const calls = mockFetch({ status: 'completed', output: [] });
-    await searchWeb({ openai: 'k', serper: 's' }, { languages: ['Rust'] }, 7, 'openai');
+    await searchWeb({ openai: 'k', serper: 's' }, { languages: ['Rust'] }, 'openai');
     expect(calls[0].url).toContain('api.openai.com');
   });
 });

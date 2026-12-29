@@ -37,6 +37,7 @@
 		estimateModelStepCost,
 		getModelPricing,
 		calculateSearchCost,
+		estimateSearchCost,
 	} from "$lib/utils/pricing";
 
 	let { data: pageData } = $props();
@@ -314,15 +315,13 @@
 		return `~$${cost.toFixed(2)}/diff`;
 	}
 
-	const SEARCH_REQUESTS_PER_DIFF = 5;
-
 	function formatStepPerDiff(
 		providerId: string,
 		model: string,
 		step: ProviderStep,
 	): string {
 		if (step === "search") {
-			const cost = calculateSearchCost(providerId, SEARCH_REQUESTS_PER_DIFF);
+			const cost = estimateSearchCost(providerId);
 			if (cost === 0) return "";
 			if (cost < 0.01) return `~$${cost.toFixed(4)}/diff`;
 			return `~$${cost.toFixed(2)}/diff`;

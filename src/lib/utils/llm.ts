@@ -21,7 +21,15 @@ interface CompletionOptions {
   preferredProvider?: string | null;
   /** Override the default model for the selected provider */
   model?: string | null;
+  /** Called with the estimated cost of each request that was billed */
+  onCost?: (usd: number) => void;
 }
+
+type OnCost = CompletionOptions['onCost'];
+
+const COMPLETION_TIMEOUT = 45_000;
+/** Deep diffs from the largest models can take several minutes */
+const SYNTHESIS_TIMEOUT = 10 * 60_000;
 
 /**
  * Room for reasoning on top of the answer itself: current models think by
@@ -44,6 +52,13 @@ function geminiText(data: GeminiResponse): string {
     .join('');
 }
 
+/** Thinking is billed as output but reported separately */
+function geminiCost(model: string, { usageMetadata: usage }: GeminiResponse): number | undefined {
+  return usage && calculateLLMCost(
+    model, usage.promptTokenCount ?? 0, (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0)
+  );
+}
+
 /**
  * Get a JSON completion from the cheapest available LLM.
  * If preferredProvider is set and the key exists, use that provider directly.
@@ -61,16 +76,16 @@ export async function completeJson<T>(
   if (preferredProvider) {
     switch (preferredProvider) {
       case 'deepseek':
-        if (keys.deepseek) return completeWithDeepSeek<T>(keys.deepseek, prompt, schema, maxTokens, options.model);
+        if (keys.deepseek) return completeWithDeepSeek<T>(keys.deepseek, prompt, schema, maxTokens, options.model, options.onCost);
         break;
       case 'gemini':
-        if (keys.gemini) return completeWithGemini<T>(keys.gemini, prompt, schema, maxTokens, options.model);
+        if (keys.gemini) return completeWithGemini<T>(keys.gemini, prompt, schema, maxTokens, options.model, options.onCost);
         break;
       case 'anthropic':
-        if (keys.anthropic) return completeWithAnthropic<T>(keys.anthropic, prompt, schema, maxTokens, options.model);
+        if (keys.anthropic) return completeWithAnthropic<T>(keys.anthropic, prompt, schema, maxTokens, options.model, options.onCost);
         break;
       case 'openai':
-        if (keys.openai) return completeWithOpenAI<T>(keys.openai, prompt, schema, maxTokens, options.model);
+        if (keys.openai) return completeWithOpenAI<T>(keys.openai, prompt, schema, maxTokens, options.model, options.onCost);
         break;
     }
     // Preferred provider key not available — fall through to chain
@@ -78,24 +93,24 @@ export async function completeJson<T>(
 
   // Try DeepSeek first (cheapest)
   if (keys.deepseek) {
-    const result = await completeWithDeepSeek<T>(keys.deepseek, prompt, schema, maxTokens);
+    const result = await completeWithDeepSeek<T>(keys.deepseek, prompt, schema, maxTokens, null, options.onCost);
     if (result !== null) return result;
   }
 
   // Try Gemini second
   if (keys.gemini) {
-    const result = await completeWithGemini<T>(keys.gemini, prompt, schema, maxTokens);
+    const result = await completeWithGemini<T>(keys.gemini, prompt, schema, maxTokens, null, options.onCost);
     if (result !== null) return result;
   }
 
   // Fall back to Anthropic Haiku
   if (keys.anthropic) {
-    const result = await completeWithAnthropic<T>(keys.anthropic, prompt, schema, maxTokens);
+    const result = await completeWithAnthropic<T>(keys.anthropic, prompt, schema, maxTokens, null, options.onCost);
     if (result !== null) return result;
   }
 
   if (keys.openai) {
-    return completeWithOpenAI<T>(keys.openai, prompt, schema, maxTokens);
+    return completeWithOpenAI<T>(keys.openai, prompt, schema, maxTokens, null, options.onCost);
   }
 
   return null;
@@ -109,8 +124,10 @@ async function completeWithDeepSeek<T>(
   prompt: string,
   schema: JsonSchema,
   maxTokens: number,
-  modelOverride?: string | null
+  modelOverride?: string | null,
+  onCost?: OnCost
 ): Promise<T | null> {
+  const model = modelOverride || getDefaultModel('deepseek', 'curation')!;
   try {
     const res = await fetch('https://api.deepseek.com/chat/completions', {
       method: 'POST',
@@ -119,7 +136,7 @@ async function completeWithDeepSeek<T>(
         'Authorization': `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: modelOverride || getDefaultModel('deepseek', 'curation'),
+        model,
         max_tokens: maxTokens,
         thinking: { type: 'disabled' },
         response_format: { type: 'json_object' },
@@ -131,6 +148,7 @@ async function completeWithDeepSeek<T>(
           { role: 'user', content: prompt }
         ],
       }),
+      signal: AbortSignal.timeout(COMPLETION_TIMEOUT),
     });
 
     if (!res.ok) {
@@ -138,7 +156,11 @@ async function completeWithDeepSeek<T>(
       return null;
     }
 
-    const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+    const data = (await res.json()) as {
+      choices?: { message?: { content?: string } }[];
+      usage?: { prompt_tokens: number; completion_tokens: number };
+    };
+    if (data.usage) onCost?.(calculateLLMCost(model, data.usage.prompt_tokens, data.usage.completion_tokens));
     const content = data.choices?.[0]?.message?.content;
     if (!content) return null;
 
@@ -157,15 +179,16 @@ async function completeWithGemini<T>(
   prompt: string,
   schema: JsonSchema,
   maxTokens: number,
-  modelOverride?: string | null
+  modelOverride?: string | null,
+  onCost?: OnCost
 ): Promise<T | null> {
-  const model = modelOverride || getDefaultModel('gemini', 'curation');
+  const model = modelOverride || getDefaultModel('gemini', 'curation')!;
   try {
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: {
@@ -175,6 +198,7 @@ async function completeWithGemini<T>(
             thinkingConfig: { thinkingLevel: 'LOW' },
           },
         }),
+        signal: AbortSignal.timeout(COMPLETION_TIMEOUT),
       }
     );
 
@@ -183,7 +207,9 @@ async function completeWithGemini<T>(
       return null;
     }
 
-    const content = geminiText((await res.json()) as GeminiResponse);
+    const data = (await res.json()) as GeminiResponse;
+    onCost?.(geminiCost(model, data) ?? 0);
+    const content = geminiText(data);
     if (!content) return null;
 
     return JSON.parse(content) as T;
@@ -201,8 +227,10 @@ async function completeWithAnthropic<T>(
   prompt: string,
   schema: JsonSchema,
   maxTokens: number,
-  modelOverride?: string | null
+  modelOverride?: string | null,
+  onCost?: OnCost
 ): Promise<T | null> {
+  const model = modelOverride || getDefaultModel('anthropic', 'curation')!;
   try {
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -213,7 +241,7 @@ async function completeWithAnthropic<T>(
         'anthropic-dangerous-direct-browser-access': 'true',
       },
       body: JSON.stringify({
-        model: modelOverride || getDefaultModel('anthropic', 'curation'),
+        model,
         max_tokens: maxTokens + COMPLETION_THINKING_TOKENS,
         messages: [{ role: 'user', content: prompt }],
         output_config: {
@@ -221,6 +249,7 @@ async function completeWithAnthropic<T>(
           format: { type: 'json_schema', schema: { ...schema, additionalProperties: false } },
         },
       }),
+      signal: AbortSignal.timeout(COMPLETION_TIMEOUT),
     });
 
     if (!res.ok) {
@@ -229,6 +258,7 @@ async function completeWithAnthropic<T>(
     }
 
     const data = (await res.json()) as AnthropicResponse;
+    if (data.usage) onCost?.(calculateLLMCost(model, data.usage.input_tokens, data.usage.output_tokens));
     if (data.stop_reason !== 'end_turn') {
       console.warn(`Anthropic completion stopped early: ${data.stop_reason}`);
       return null;
@@ -249,16 +279,18 @@ async function completeWithOpenAI<T>(
   prompt: string,
   schema: JsonSchema,
   maxTokens: number,
-  modelOverride?: string | null
+  modelOverride?: string | null,
+  onCost?: OnCost
 ): Promise<T | null> {
+  const model = modelOverride || getDefaultModel('openai', 'curation')!;
   try {
     const res = await callOpenAI(apiKey, {
-      model: modelOverride || getDefaultModel('openai', 'curation'),
+      model,
       input: prompt,
       max_output_tokens: maxTokens + COMPLETION_THINKING_TOKENS,
       reasoning: { effort: 'low' },
       text: jsonFormat('result', schema),
-    });
+    }, COMPLETION_TIMEOUT);
 
     if (!res.ok) {
       console.warn(`OpenAI API error: ${res.status}`);
@@ -266,6 +298,7 @@ async function completeWithOpenAI<T>(
     }
 
     const data = (await res.json()) as OpenAIResponse;
+    if (data.usage) onCost?.(calculateLLMCost(model, data.usage.input_tokens, data.usage.output_tokens));
     const text = openAIText(data);
     if (data.status !== 'completed' || !text) {
       console.warn(`OpenAI completion returned no result: ${data.incomplete_details?.reason ?? data.status}`);
@@ -353,6 +386,19 @@ function extractTitle(markdown: string): { title: string; content: string } {
  * Synthesize a diff using the specified provider
  */
 export async function synthesizeDiff(
+  ...args: Parameters<typeof synthesizeWith>
+): Promise<DiffResult> {
+  try {
+    return await synthesizeWith(...args);
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'TimeoutError') {
+      throw new Error('The AI provider took too long to answer. Try again, or switch synthesis model or provider.');
+    }
+    throw e;
+  }
+}
+
+async function synthesizeWith(
   keys: ApiKeys,
   provider: string | null,
   prompt: DiffPrompt,
@@ -418,6 +464,7 @@ async function synthesizeWithAnthropic(
       },
       ...(useFallback && { fallbacks: 'default' }),
     }),
+    signal: AbortSignal.timeout(SYNTHESIS_TIMEOUT),
   });
 
   if (!res.ok) {
@@ -472,7 +519,7 @@ async function synthesizeWithOpenAI(
     max_output_tokens: maxTokens + SYNTHESIS_THINKING_TOKENS,
     reasoning: { effort: 'medium' },
     text: jsonFormat('diff', DIFF_SCHEMA),
-  });
+  }, SYNTHESIS_TIMEOUT);
 
   if (!res.ok) {
     const err = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
@@ -527,6 +574,7 @@ async function synthesizeWithDeepSeek(
         { role: 'user', content: prompt.user }
       ],
     }),
+    signal: AbortSignal.timeout(SYNTHESIS_TIMEOUT),
   });
 
   if (!res.ok) {
@@ -568,10 +616,10 @@ async function synthesizeWithGemini(
 ): Promise<DiffResult> {
   const model = modelOverride || getDefaultModel('gemini', 'synthesis')!;
   const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify({
         systemInstruction: {
           parts: [{ text: prompt.system }],
@@ -582,6 +630,7 @@ async function synthesizeWithGemini(
           thinkingConfig: { thinkingLevel: 'MEDIUM' },
         },
       }),
+      signal: AbortSignal.timeout(SYNTHESIS_TIMEOUT),
     }
   );
 
@@ -605,14 +654,8 @@ async function synthesizeWithGemini(
     throw new Error('No content returned from Gemini API');
   }
 
-  // Thinking is billed as output but reported separately
-  const usage = result.usageMetadata;
-  const cost = usage
-    ? calculateLLMCost(model, usage.promptTokenCount ?? 0, (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0))
-    : undefined;
-
   const { title, content: stripped } = extractTitle(content);
-  return { title, content: stripped, cost };
+  return { title, content: stripped, cost: geminiCost(model, result) };
 }
 
 /**
@@ -638,6 +681,7 @@ async function synthesizeWithPerplexity(
       max_output_tokens: maxTokens + SYNTHESIS_THINKING_TOKENS,
       tools: [{ type: 'web_search' }],
     }),
+    signal: AbortSignal.timeout(SYNTHESIS_TIMEOUT),
   });
 
   if (!res.ok) {

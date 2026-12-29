@@ -21,6 +21,13 @@ const DEPTH_INSTRUCTIONS = {
   deep: 'Provide comprehensive analysis. Include background context, implications, and detailed analysis for each item.'
 };
 
+/** What the last diff covered, as titles. The full text costs far more tokens and adds nothing. */
+function listHeadlines(diff: string): string {
+  const titles = [...diff.matchAll(/\*\*\[([^\]]+)\]\([^)]*\)\*\*|\[\*\*([^\]]+?)\*\*\]\(|\*\*([^*\[\]]+)\*\*/g)]
+    .map(m => (m[1] ?? m[2] ?? m[3]).replace(/\*/g, '').trim());
+  return titles.length > 0 ? [...new Set(titles)].map(t => `- ${t}`).join('\n') : diff.slice(0, 2000);
+}
+
 export function buildPrompt(profile: Profile, feedContext?: string, lastDiffDate?: string, previousDiff?: string, webContext?: string): DiffPrompt {
   const currentDate = new Date().toLocaleDateString('en-US', {
     weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'
@@ -40,10 +47,12 @@ FORMAT:
 - IMPORTANT: Make the headline itself a link. The bold text should BE the link:
   CORRECT: **[Django 6.0 Released](https://djangoproject.com/...)** — description
   WRONG: **Django 6.0 Released** ([link](url)) — description
-- When a discussion thread exists (HN, Reddit), add score after the linked headline:
+- When a discussion thread exists (HN, Lobsters), add score after the linked headline:
   **[Rust 1.80 Released](https://blog.rust-lang.org/...)** (142 [HN](https://news.ycombinator.com/item?id=...) pts) — description
 - For self-posts where the URL IS the discussion, just name the source in the score:
-  **[Is Svelte easier than React?](https://reddit.com/r/sveltejs/...)** (42 r/sveltejs pts) — description
+  **[Ask HN: What are you working on?](https://news.ycombinator.com/item?id=...)** (42 HN pts) — description
+- Dates in [brackets] show when a source was published. Use them to judge what is new, but don't copy the brackets
+- Only cover developments from the Intelligence Window. Older sources are background at most
 
 SECTION GUIDANCE:
 - After the # title, organize into whatever ## sections make sense for this week's findings
@@ -72,7 +81,7 @@ SECTION GUIDANCE:
     : '';
 
   const previousDiffSection = previousDiff
-    ? `\n\nPREVIOUS DIFF (DO NOT REPEAT):\nThe following is the user's most recent diff. Do NOT repeat any of the same stories, releases, or topics covered below. Find NEW and DIFFERENT developments to report on.\n\n---\n${previousDiff}\n---`
+    ? `\n\nPREVIOUS DIFF (DO NOT REPEAT):\nThe user's most recent diff covered the stories below. Do NOT report any of them again unless something new has happened since.\n\n${listHeadlines(previousDiff)}`
     : '';
 
   const user = `PROFILE:

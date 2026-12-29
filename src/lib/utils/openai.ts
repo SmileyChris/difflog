@@ -17,7 +17,7 @@ export interface OpenAIResponse {
   usage?: { input_tokens: number; output_tokens: number };
 }
 
-export function callOpenAI(apiKey: string, body: Record<string, unknown>): Promise<Response> {
+export function callOpenAI(apiKey: string, body: Record<string, unknown>, timeout: number): Promise<Response> {
   return fetch('https://api.openai.com/v1/responses', {
     method: 'POST',
     headers: {
@@ -26,6 +26,7 @@ export function callOpenAI(apiKey: string, body: Record<string, unknown>): Promi
     },
     // Responses are stored by OpenAI unless told otherwise
     body: JSON.stringify({ store: false, ...body }),
+    signal: AbortSignal.timeout(timeout),
   });
 }
 

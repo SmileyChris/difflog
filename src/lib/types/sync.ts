@@ -104,9 +104,10 @@ export interface ProfileCore {
 // --- Web-only types (co-located for convenience) ---
 
 export interface ResolvedMapping {
-  subreddits: string[];
   lobstersTags: string[];
   devtoTags: string[];
+  /** Official `owner/repo`, to follow its releases */
+  githubRepo?: string;
 }
 
 export interface SyncStatus {

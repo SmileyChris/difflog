@@ -49,7 +49,7 @@ const SECTIONS: Section[] = [
 		heading: '## 🔥 Trending',
 		pick: 3,
 		pool: [
-			'- **[Why We Moved From Microservices Back to a Monolith](https://reddit.com/r/programming/comments/1iexample1)** (892 r/programming pts) — An engineering team at a mid-size SaaS company details their journey back to a modular monolith after 3 years of microservices. Key pain points: distributed tracing complexity, deployment coordination overhead, and 4x infrastructure costs.',
+			'- **[Why We Moved From Microservices Back to a Monolith](https://news.ycombinator.com/item?id=1)** (892 HN pts) — An engineering team at a mid-size SaaS company details their journey back to a modular monolith after 3 years of microservices. Key pain points: distributed tracing complexity, deployment coordination overhead, and 4x infrastructure costs.',
 
 			'- **[Show HN: I Built a Git TUI That Replaces 90% of My Terminal Git Usage](https://news.ycombinator.com/item?id=42857102)** (534 HN pts) — Rust-based terminal UI for git with interactive rebase visualization, conflict resolution, and stash management. Supports custom keybindings and integrates with delta for diffs.',
 
@@ -57,7 +57,7 @@ const SECTIONS: Section[] = [
 
 			'- **[SQLite Is All You Need for Most Web Apps](https://reddit.com/r/webdev/comments/1iexample2)** (1.2k r/webdev pts) — Provocative post arguing that SQLite with Litestream replication handles 99% of web app workloads. Comments are a lively debate between Postgres advocates and SQLite converts.',
 
-			'- **[Why I Stopped Using TypeScript Enums](https://reddit.com/r/typescript/comments/1iexample3)** (347 r/typescript pts) — Developer makes the case for `as const` objects over enums, citing tree-shaking issues, nominal typing surprises, and the upcoming `--erasableSyntaxOnly` flag in TypeScript 5.8.',
+			'- **[Why I Stopped Using TypeScript Enums](https://lobste.rs/s/example)** (47 Lobsters pts) — Developer makes the case for `as const` objects over enums, citing tree-shaking issues, nominal typing surprises, and the upcoming `--erasableSyntaxOnly` flag in TypeScript 5.8.',
 
 			'- **[Show HN: Zero-Dependency Markdown Parser in 200 Lines](https://news.ycombinator.com/item?id=42868710)** (412 HN pts) — Hand-rolled CommonMark parser that handles 95% of real-world markdown. No AST — streams tokens directly to HTML. Benchmarks show 6x faster than marked.',
 

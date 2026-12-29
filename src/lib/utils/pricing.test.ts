@@ -18,7 +18,7 @@ describe('pricing.ts', () => {
     });
 
     test('perplexity', () => {
-      expect(calculateSearchCost('perplexity', 5)).toBeCloseTo(0.025);
+      expect(calculateSearchCost('perplexity', 5)).toBeCloseTo(0.005);
     });
 
     test('provider without search returns 0', () => {

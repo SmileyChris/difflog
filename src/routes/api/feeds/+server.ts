@@ -1,438 +1,253 @@
 /**
  * POST /api/feeds
- * Fetches feeds from various sources server-side to bypass CORS
- * Returns combined feed items for client to use in prompts
+ * Fetches news sources on the server, since most don't allow cross-origin requests.
+ * A source that fails is left out. The rest are still useful.
  */
 
 import type { RequestHandler } from './$types';
-
-interface FeedItem {
-	title: string;
-	url: string;
-	discussionUrl?: string;
-	score?: number;
-	source: string;
-	date?: number;
-}
-
-interface ResolvedMapping {
-	subreddits: string[];
-	lobstersTags: string[];
-	devtoTags: string[];
-}
-
-interface Profile {
-	languages: string[];
-	frameworks: string[];
-	tools: string[];
-	topics: string[];
-	resolvedMappings?: Record<string, ResolvedMapping>;
-}
+import type { FeedItem, Feeds } from '$lib/utils/feeds';
+import { getFeedSources, type TrackedItems } from '$lib/utils/sources';
+import { LIMITS, RequestError, errorResponse, json, readJson } from '../http';
 
 const FETCH_TIMEOUT = 8000;
+const CACHE_SECONDS = 600;
+const DAY = 86_400_000;
 
-const LANGUAGE_SUBREDDITS: Record<string, string[]> = {
-	JavaScript: ['javascript', 'node'],
-	TypeScript: ['typescript'],
-	Python: ['python'],
-	Rust: ['rust'],
-	Go: ['golang'],
-	Java: ['java'],
-	'C#': ['csharp', 'dotnet'],
-	Ruby: ['ruby'],
-	PHP: ['PHP'],
-	Swift: ['swift'],
-	Kotlin: ['Kotlin'],
-	C: ['C_Programming'],
-	'C++': ['cpp']
-};
+// Workers allow 50 outgoing requests per call. These keep the total around 40.
+const MAX_DEVTO_TAGS = 8;
+const MAX_RELEASE_SOURCES = 24;
+const MAX_GITHUB_LANGUAGES = 3;
 
-const FRAMEWORK_SUBREDDITS: Record<string, string[]> = {
-	React: ['reactjs'],
-	Vue: ['vuejs'],
-	Angular: ['Angular2'],
-	Svelte: ['sveltejs'],
-	'Next.js': ['nextjs'],
-	Nuxt: ['Nuxt'],
-	Express: ['expressjs'],
-	Django: ['django'],
-	Flask: ['flask'],
-	Rails: ['rails'],
-	Spring: ['SpringBoot'],
-	Laravel: ['laravel'],
-	'Node.js': ['node'],
-	Deno: ['Deno'],
-	Bun: ['bunjs']
-};
+const HEADERS = { 'User-Agent': 'Difflog/1.0', Accept: 'application/json' };
 
-const TOOL_SUBREDDITS: Record<string, string[]> = {
-	Docker: ['docker'],
-	Kubernetes: ['kubernetes'],
-	Terraform: ['Terraform'],
-	AWS: ['aws'],
-	GCP: ['googlecloud'],
-	Azure: ['AZURE'],
-	Vercel: ['nextjs'],
-	Cloudflare: ['CloudFlare']
-};
-
-const TOPIC_SUBREDDITS: Record<string, string[]> = {
-	'AI/ML & LLMs': ['MachineLearning', 'LocalLLaMA'],
-	'DevOps & Platform': ['devops'],
-	'Security & Privacy': ['netsec'],
-	'Open Source': ['opensource'],
-	'System Design': ['softwarearchitecture']
-};
-
-const TOPIC_DEVTO_TAGS: Record<string, string[]> = {
-	'AI/ML & LLMs': ['ai', 'machinelearning', 'llm'],
-	'DevOps & Platform': ['devops', 'docker'],
-	'Security & Privacy': ['security'],
-	'Web Performance': ['webdev', 'performance'],
-	'Open Source': ['opensource']
-};
-
-function getSubreddits(profile: Profile): string[] {
-	const subs = new Set<string>();
-	for (const lang of profile.languages || []) {
-		LANGUAGE_SUBREDDITS[lang]?.forEach((s) => subs.add(s));
-	}
-	for (const fw of profile.frameworks || []) {
-		FRAMEWORK_SUBREDDITS[fw]?.forEach((s) => subs.add(s));
-	}
-	for (const tool of profile.tools || []) {
-		TOOL_SUBREDDITS[tool]?.forEach((s) => subs.add(s));
-	}
-	for (const topic of profile.topics || []) {
-		TOPIC_SUBREDDITS[topic]?.forEach((s) => subs.add(s));
-	}
-	// Add resolved custom mappings
-	for (const mapping of Object.values(profile.resolvedMappings || {})) {
-		mapping.subreddits?.forEach((s) => subs.add(s));
-	}
-	if (subs.size === 0) subs.add('programming');
-	return [...subs].slice(0, 12); // Limit to avoid too many requests
+/** Fetch with a timeout, sharing answers between users for a few minutes. */
+async function get(url: string): Promise<Response> {
+	const res = await fetch(url, {
+		headers: HEADERS,
+		signal: AbortSignal.timeout(FETCH_TIMEOUT),
+		cf: { cacheTtlByStatus: { '200-299': CACHE_SECONDS, '300-599': 0 }, cacheEverything: true }
+	} as RequestInit);
+	if (!res.ok) throw new Error(`${new URL(url).host} answered ${res.status}`);
+	return res;
 }
 
-function getDevToTags(profile: Profile): string[] {
-	const tags = new Set<string>();
-	for (const topic of profile.topics || []) {
-		TOPIC_DEVTO_TAGS[topic]?.forEach((t) => tags.add(t));
-	}
-	for (const lang of profile.languages || []) {
-		tags.add(lang.toLowerCase());
-	}
-	// Add resolved custom mappings
-	for (const mapping of Object.values(profile.resolvedMappings || {})) {
-		mapping.devtoTags?.forEach((t) => tags.add(t));
-	}
-	if (tags.size === 0) tags.add('programming');
-	return [...tags].slice(0, 8);
-}
+const getJson = async <T>(url: string): Promise<T> => (await get(url)).json() as Promise<T>;
 
-function getLobstersTags(profile: Profile): string[] {
-	const tags = new Set<string>();
-	// Add resolved custom mappings
-	for (const mapping of Object.values(profile.resolvedMappings || {})) {
-		mapping.lobstersTags?.forEach((t) => tags.add(t));
-	}
-	return [...tags].slice(0, 5);
-}
-
-async function fetchWithTimeout(url: string, options: RequestInit = {}): Promise<Response> {
-	const controller = new AbortController();
-	const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT);
-	try {
-		return await fetch(url, { ...options, signal: controller.signal });
-	} finally {
-		clearTimeout(timeout);
-	}
-}
-
-async function fetchHackerNews(): Promise<FeedItem[]> {
-	try {
-		const res = await fetchWithTimeout('https://hacker-news.firebaseio.com/v0/topstories.json');
-		const ids: number[] = await res.json();
-		const top30 = ids.slice(0, 30);
-
-		const items = await Promise.allSettled(
-			top30.map(async (id) => {
-				const r = await fetchWithTimeout(
-					`https://hacker-news.firebaseio.com/v0/item/${id}.json`
-				);
-				const item = await r.json();
-				const discussionUrl = `https://news.ycombinator.com/item?id=${id}`;
-				return {
-					title: item.title || '',
-					url: item.url || discussionUrl,
-					discussionUrl: item.url ? discussionUrl : undefined, // Only if article URL exists
-					score: item.score,
-					source: 'HN',
-					date: item.time ? item.time * 1000 : undefined
-				} as FeedItem;
-			})
-		);
-
-		return items
-			.filter((r): r is PromiseFulfilledResult<FeedItem> => r.status === 'fulfilled')
-			.map((r) => r.value)
-			.filter((item) => item.title);
-	} catch {
+/** Run every fetch and join the lists that arrived. */
+async function collect(fetches: Promise<FeedItem[]>[]): Promise<FeedItem[]> {
+	const results = await Promise.allSettled(fetches);
+	return results.flatMap((r) => {
+		if (r.status === 'fulfilled') return r.value;
+		console.warn('Feed failed:', r.reason instanceof Error ? r.reason.message : r.reason);
 		return [];
-	}
+	});
 }
 
-async function fetchLobsters(tags: string[] = []): Promise<FeedItem[]> {
-	try {
-		const urls = ['https://lobste.rs/hottest.json'];
-		for (const tag of tags) {
-			urls.push(`https://lobste.rs/t/${encodeURIComponent(tag)}.json`);
-		}
+/** Round down so that users share cached answers. */
+const cacheable = (time: number) => Math.floor(time / (CACHE_SECONDS * 1000)) * CACHE_SECONDS;
+const isoDay = (time: number) => new Date(time).toISOString().slice(0, 10);
 
-		const results = await Promise.allSettled(
-			urls.map(async (url) => {
-				const res = await fetchWithTimeout(url);
-				const stories: any[] = await res.json();
-				return stories.slice(0, 20).map((story) => {
-					const discussionUrl =
-						story.comments_url || `https://lobste.rs/s/${story.short_id}`;
-					return {
-						title: story.title || '',
-						url: story.url || discussionUrl,
-						discussionUrl: story.url ? discussionUrl : undefined,
-						score: story.score,
-						source: 'Lobsters',
-						date: story.created_at ? new Date(story.created_at).getTime() : undefined
-					};
-				});
-			})
+/** The highest-voted stories of the whole window, not just of this minute's front page. */
+async function fetchHackerNews(since: number): Promise<FeedItem[]> {
+	const filters = encodeURIComponent(`created_at_i>${cacheable(since)},points>30`);
+	const { hits } = await getJson<{
+		hits: { title?: string; url?: string; points?: number; created_at_i: number; objectID: string }[];
+	}>(`https://hn.algolia.com/api/v1/search?tags=story&numericFilters=${filters}&hitsPerPage=50`);
+
+	return hits.filter((hit) => hit.title).map((hit) => {
+		const discussionUrl = `https://news.ycombinator.com/item?id=${hit.objectID}`;
+		return {
+			title: hit.title!,
+			url: hit.url || discussionUrl,
+			discussionUrl: hit.url ? discussionUrl : undefined,
+			score: hit.points,
+			source: 'HN',
+			date: hit.created_at_i * 1000
+		};
+	});
+}
+
+async function fetchLobsters(path: string): Promise<FeedItem[]> {
+	const stories = await getJson<{
+		title?: string; url?: string; comments_url?: string; short_id: string; score?: number; created_at?: string;
+	}[]>(`https://lobste.rs/${path}.json`);
+
+	return stories.filter((story) => story.title).map((story) => {
+		const discussionUrl = story.comments_url || `https://lobste.rs/s/${story.short_id}`;
+		return {
+			title: story.title!,
+			url: story.url || discussionUrl,
+			discussionUrl: story.url ? discussionUrl : undefined,
+			score: story.score,
+			source: 'Lobsters',
+			date: story.created_at ? Date.parse(story.created_at) : undefined
+		};
+	});
+}
+
+/** New repositories, by stars */
+async function fetchGitHubRepos(language: string, since: number, count: number): Promise<FeedItem[]> {
+	const query = `created:>${isoDay(since)}${language ? ` language:"${language.toLowerCase()}"` : ''}`;
+	const { items } = await getJson<{
+		items?: { full_name: string; description?: string; html_url: string; stargazers_count: number; created_at: string }[];
+	}>(`https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=stars&order=desc&per_page=${count}`);
+
+	return (items ?? []).map((repo) => ({
+		title: `${repo.full_name}: ${repo.description || 'No description'}`,
+		url: repo.html_url,
+		score: repo.stargazers_count,
+		source: `GitHub${language ? ` (${language})` : ''}`,
+		date: Date.parse(repo.created_at)
+	}));
+}
+
+async function fetchDevTo(tags: string[], windowDays: number): Promise<FeedItem[]> {
+	const perTag = Math.max(2, Math.floor(12 / tags.length));
+	const items: FeedItem[] = [];
+	// Two at a time with a pause: Dev.to answers bursts with 429
+	for (let i = 0; i < tags.length; i += 2) {
+		if (i > 0) await new Promise((resolve) => setTimeout(resolve, 400));
+		items.push(...await collect(tags.slice(i, i + 2).map(async (tag) => {
+			const articles = await getJson<{
+				title?: string; url: string; positive_reactions_count?: number; published_at?: string;
+			}[]>(`https://dev.to/api/articles?tag=${encodeURIComponent(tag)}&top=${windowDays}&per_page=${perTag}`);
+			return articles.filter((article) => article.title).map((article) => ({
+				title: article.title!,
+				url: article.url,
+				score: article.positive_reactions_count,
+				source: 'Dev.to',
+				date: article.published_at ? Date.parse(article.published_at) : undefined
+			}));
+		})));
+	}
+	return items;
+}
+
+const REPO = /^[\w.-]+\/[\w.-]+$/;
+const PRERELEASE = /snapshot|nightly|canary|insiders|alpha|\bdev/i;
+
+const unescapeXml = (text: string) =>
+	text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+
+/** Versions of one project, from its GitHub releases feed (no API rate limit) or endoflife.date */
+async function fetchReleases(name: string, from: string, since: number): Promise<FeedItem[]> {
+	if (REPO.test(from)) {
+		const feed = await (await get(`https://github.com/${from}/releases.atom`)).text();
+		return feed.split('<entry>').slice(1).flatMap((entry) => {
+			const title = unescapeXml(entry.match(/<title>([^<]*)<\/title>/)?.[1] ?? '');
+			const url = unescapeXml(entry.match(/<link[^>]*href="([^"]+)"/)?.[1] ?? '');
+			const date = Date.parse(entry.match(/<updated>([^<]+)<\/updated>/)?.[1] ?? '');
+			if (!title || !url || !(date >= since) || PRERELEASE.test(title)) return [];
+			return [{ title: title.toLowerCase().includes(name.toLowerCase()) ? title : `${name} ${title}`, url, source: 'Release', date }];
+		}).slice(0, 3);
+	}
+
+	const { result } = await getJson<{
+		result: { releases?: { latest?: { name: string; date?: string; link?: string } }[]; links?: { html?: string } };
+	}>(`https://endoflife.date/api/v1/products/${encodeURIComponent(from)}`);
+	return (result.releases ?? []).flatMap(({ latest }) => {
+		// Dates without a time: count the whole day
+		if (!latest?.date || Date.parse(latest.date) < since - DAY) return [];
+		return [{
+			title: `${name} ${latest.name}`,
+			url: latest.link || result.links?.html || `https://endoflife.date/${from}`,
+			source: 'Release',
+			date: Date.parse(latest.date)
+		}];
+	}).slice(0, 4);
+}
+
+/** Published security advisories for the packages a profile uses */
+async function fetchAdvisories(packages: string[], since: number): Promise<FeedItem[]> {
+	const names = [...new Set(packages.map((p) => p.slice(p.indexOf(':') + 1)))];
+	const advisories = await getJson<{
+		summary: string; severity: string; html_url: string; published_at: string; withdrawn_at?: string | null;
+		vulnerabilities?: { package?: { ecosystem: string; name: string }; first_patched_version?: string | null }[];
+	}[]>(
+		`https://api.github.com/advisories?affects=${encodeURIComponent(names.join(','))}` +
+		`&published=${encodeURIComponent(`>=${isoDay(since)}`)}&per_page=30`
+	);
+
+	return advisories.flatMap((advisory) => {
+		const affected = (advisory.vulnerabilities ?? []).filter(({ package: p }) =>
+			p && packages.includes(`${p.ecosystem}:${p.name.toLowerCase()}`)
 		);
-
-		const seen = new Set<string>();
-		const items: FeedItem[] = [];
-		for (const result of results) {
-			if (result.status === 'fulfilled') {
-				for (const item of result.value) {
-					if (item.title && !seen.has(item.url)) {
-						seen.add(item.url);
-						items.push(item);
-					}
-				}
-			}
-		}
-		return items;
-	} catch {
-		return [];
-	}
+		if (advisory.withdrawn_at || affected.length === 0) return [];
+		const fixes = [...new Set(affected.map((v) => v.first_patched_version).filter(Boolean))];
+		return [{
+			title: `${advisory.summary} (${affected[0].package!.name}, ${advisory.severity} severity${fixes.length ? `, fixed in ${fixes.join(', ')}` : ''})`,
+			url: advisory.html_url,
+			source: 'Security advisory',
+			date: Date.parse(advisory.published_at)
+		}];
+	}).slice(0, 10);
 }
 
-async function fetchReddit(subreddits: string[]): Promise<FeedItem[]> {
-	const allItems: FeedItem[] = [];
-	const perSub = Math.max(3, Math.floor(20 / subreddits.length));
-
-	const results = await Promise.allSettled(
-		subreddits.map(async (sub) => {
-			const res = await fetchWithTimeout(
-				`https://www.reddit.com/r/${sub}/hot.json?limit=${perSub}`,
-				{ headers: { 'User-Agent': 'Difflog/1.0' } }
-			);
-			const data = await res.json();
-			return (data?.data?.children || []).map((post: any) => {
-				const discussionUrl = `https://reddit.com${post.data.permalink}`;
-				const articleUrl = post.data.url?.startsWith('http') ? post.data.url : null;
-				// Check if articleUrl is truly external (not reddit self-post, image, video, or gallery)
-				const isRedditMedia =
-					articleUrl &&
-					(articleUrl.includes('reddit.com/r/') ||
-						articleUrl.includes('reddit.com/gallery') ||
-						articleUrl.includes('i.redd.it') ||
-						articleUrl.includes('v.redd.it') ||
-						articleUrl.includes('preview.redd.it'));
-				const isExternalLink = articleUrl && !isRedditMedia;
-				return {
-					title: post.data.title || '',
-					url: isExternalLink ? articleUrl : discussionUrl,
-					discussionUrl: isExternalLink ? discussionUrl : undefined,
-					score: post.data.score,
-					source: `r/${sub}`,
-					date: post.data.created_utc ? post.data.created_utc * 1000 : undefined
-				} as FeedItem;
-			});
-		})
-	);
-
-	for (const result of results) {
-		if (result.status === 'fulfilled') {
-			allItems.push(...result.value);
-		}
+/** Profile fields as short lists of strings, whatever was sent */
+function readProfile(body: Record<string, unknown>): TrackedItems {
+	const strings = (value: unknown): string[] => {
+		if (value === undefined || value === null) return [];
+		if (!Array.isArray(value)) throw new RequestError('Invalid profile');
+		return value.filter((v): v is string => typeof v === 'string' && v.length <= 100).slice(0, 50);
+	};
+	const mappings: TrackedItems['resolvedMappings'] = {};
+	for (const [item, mapping] of Object.entries((body.resolvedMappings as Record<string, any>) ?? {}).slice(0, 200)) {
+		mappings[item] = {
+			lobstersTags: strings(mapping?.lobstersTags),
+			devtoTags: strings(mapping?.devtoTags),
+			githubRepo: REPO.test(mapping?.githubRepo) ? mapping.githubRepo : undefined
+		};
 	}
-
-	return allItems.filter((item) => item.title);
+	return {
+		languages: strings(body.languages),
+		frameworks: strings(body.frameworks),
+		tools: strings(body.tools),
+		topics: strings(body.topics),
+		resolvedMappings: mappings
+	};
 }
-
-async function fetchGitHub(languages: string[]): Promise<FeedItem[]> {
-	const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-	const langs = languages.length > 0 ? languages.slice(0, 3) : [''];
-	const perLang = Math.max(3, Math.floor(10 / langs.length));
-	const allItems: FeedItem[] = [];
-
-	console.log(`GitHub: fetching for languages [${langs.join(', ')}]`);
-
-	const results = await Promise.allSettled(
-		langs.map(async (lang) => {
-			// Build query and encode the whole thing properly
-			const query = lang
-				? `created:>${since} language:${lang.toLowerCase()}`
-				: `created:>${since}`;
-			const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=stars&order=desc&per_page=${perLang}`;
-			const res = await fetchWithTimeout(url, {
-				headers: { Accept: 'application/vnd.github.v3+json', 'User-Agent': 'Difflog/1.0' }
-			});
-			if (!res.ok) {
-				console.log(`GitHub API error for ${lang || 'general'}: ${res.status}`);
-				return [];
-			}
-			const data = await res.json();
-			console.log(`GitHub: got ${data?.items?.length || 0} repos for ${lang || 'general'}`);
-			return (data?.items || []).map(
-				(repo: any) =>
-					({
-						title: `${repo.full_name}: ${repo.description || 'No description'}`,
-						url: repo.html_url,
-						score: repo.stargazers_count,
-						source: `GitHub${lang ? ` (${lang})` : ''}`
-					}) as FeedItem
-			);
-		})
-	);
-
-	for (const result of results) {
-		if (result.status === 'fulfilled') {
-			allItems.push(...result.value);
-		} else {
-			console.log(`GitHub fetch rejected: ${result.reason}`);
-		}
-	}
-
-	return allItems;
-}
-
-async function fetchDevTo(tags: string[]): Promise<FeedItem[]> {
-	if (tags.length === 0) return [];
-	const perTag = Math.max(2, Math.floor(10 / tags.length));
-	const allItems: FeedItem[] = [];
-
-	console.log(`Dev.to: fetching for tags [${tags.join(', ')}]`);
-
-	const results = await Promise.allSettled(
-		tags.map(async (tag) => {
-			const url = `https://dev.to/api/articles?tag=${encodeURIComponent(tag)}&top=7&per_page=${perTag}`;
-			const res = await fetchWithTimeout(url, {
-				headers: {
-					'User-Agent': 'Mozilla/5.0 (compatible; Difflog/1.0)',
-					Accept: 'application/json'
-				}
-			});
-			if (!res.ok) {
-				const body = await res.text();
-				console.log(`Dev.to API error for ${tag}: ${res.status} - ${body.slice(0, 200)}`);
-				return [];
-			}
-			const articles = await res.json();
-			if (!Array.isArray(articles)) {
-				console.log(`Dev.to returned non-array for ${tag}`);
-				return [];
-			}
-			console.log(`Dev.to: got ${articles.length} articles for ${tag}`);
-			return articles.map(
-				(article: any) =>
-					({
-						title: article.title || '',
-						url: article.url,
-						score: article.positive_reactions_count,
-						source: `Dev.to`
-					}) as FeedItem
-			);
-		})
-	);
-
-	for (const result of results) {
-		if (result.status === 'fulfilled') {
-			allItems.push(...result.value);
-		} else {
-			console.log(`Dev.to fetch rejected: ${result.reason}`);
-		}
-	}
-
-	return allItems.filter((item) => item.title);
-}
-
-const corsHeaders = {
-	'Access-Control-Allow-Origin': '*',
-	'Access-Control-Allow-Methods': 'POST, OPTIONS',
-	'Access-Control-Allow-Headers': 'Content-Type'
-};
 
 export const POST: RequestHandler = async ({ request }) => {
 	try {
-		const body = (await request.json()) as Profile;
+		const body = await readJson<Record<string, unknown>>(request, LIMITS.PROFILE_BODY);
+		const profile = readProfile(body);
+		const sources = getFeedSources(profile);
 
-		const subreddits = getSubreddits(body);
-		const devtoTags = getDevToTags(body);
-		const lobstersTags = getLobstersTags(body);
+		// Clients that don't send a window get the longest one
+		const windowDays = Math.min(Math.max(Math.ceil(Number(body.windowDays) || 7), 1), 7);
+		const since = Date.now() - windowDays * DAY;
 
-		// Fetch all feeds in parallel
-		const [hn, lobsters, reddit, github, devto] = await Promise.allSettled([
-			fetchHackerNews(),
-			fetchLobsters(lobstersTags),
-			fetchReddit(subreddits),
-			fetchGitHub(body.languages || []),
-			fetchDevTo(devtoTags)
+		const languages = profile.languages!.length > 0 ? profile.languages!.slice(0, MAX_GITHUB_LANGUAGES) : [''];
+		const perLanguage = Math.max(3, Math.floor(10 / languages.length));
+		const devtoTags = sources.devtoTags.length > 0 ? sources.devtoTags.slice(0, MAX_DEVTO_TAGS) : ['programming'];
+		const lobstersPaths = ['hottest', ...(sources.lobstersTags.length > 0 ? [`t/${sources.lobstersTags.map(encodeURIComponent).join(',')}`] : [])];
+
+		const [hn, lobsters, github, devto, releases, advisories] = await Promise.all([
+			collect([fetchHackerNews(since)]),
+			collect(lobstersPaths.map(fetchLobsters)),
+			collect(languages.map((language) => fetchGitHubRepos(language, since, perLanguage))),
+			fetchDevTo(devtoTags, windowDays),
+			collect(sources.releases.slice(0, MAX_RELEASE_SOURCES).map((r) => fetchReleases(r.name, r.from, since))),
+			sources.packages.length > 0 ? collect([fetchAdvisories(sources.packages, since)]) : []
 		]);
 
-		// Filter to last 7 days
-		const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
-		const filterRecent = (items: FeedItem[]) =>
-			items.filter((item) => !item.date || item.date >= cutoff);
-
-		const hnItems = filterRecent(hn.status === 'fulfilled' ? hn.value : []);
-		const lobstersItems = filterRecent(lobsters.status === 'fulfilled' ? lobsters.value : []);
-		const redditItems = filterRecent(reddit.status === 'fulfilled' ? reddit.value : []);
-		const githubItems = github.status === 'fulfilled' ? github.value : [];
-		const devtoItems = devto.status === 'fulfilled' ? devto.value : [];
-
-		// Return items grouped by source for client-side curation
-		return new Response(
-			JSON.stringify({
-				feeds: {
-					hn: hnItems,
-					lobsters: lobstersItems,
-					reddit: redditItems,
-					github: githubItems,
-					devto: devtoItems
-				}
-			}),
-			{
-				headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-			}
-		);
+		// Keep what's in the window, once: a story is often on several tags or sites
+		const seen = new Set<string>();
+		const fresh = (items: FeedItem[], earliest = since) => items.filter((item) => {
+			if ((item.date && item.date < earliest) || seen.has(item.url)) return false;
+			seen.add(item.url);
+			return true;
+		});
+		const feeds: Feeds = {
+			releases: fresh(releases, since - DAY),
+			advisories: fresh(advisories, since - DAY),
+			hn: fresh(hn),
+			lobsters: fresh(lobsters).slice(0, 30),
+			github: fresh(github, since - DAY),
+			devto: fresh(devto)
+		};
+		return json({ feeds });
 	} catch (error) {
-		return new Response(
-			JSON.stringify({
-				items: 0,
-				context: '',
-				error: 'Failed to fetch feeds'
-			}),
-			{
-				status: 200, // Return 200 with empty context so client can proceed
-				headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-			}
-		);
+		return errorResponse(error, 'Feeds error');
 	}
-};
-
-export const OPTIONS: RequestHandler = async () => {
-	return new Response(null, {
-		headers: corsHeaders
-	});
 };

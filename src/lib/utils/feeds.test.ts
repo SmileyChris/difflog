@@ -26,14 +26,14 @@ describe('getUnmappedItems', () => {
 
   test('detects unmapped language', () => {
     const profile: TestProfile = {
-      languages: ['JavaScript', 'Zig'], // Zig has no predefined mapping
+      languages: ['JavaScript', 'Gleam'], // Gleam has no predefined mapping
       frameworks: [],
       tools: [],
       topics: [],
     };
 
     const unmapped = getUnmappedItems(profile as any);
-    expect(unmapped).toEqual([{ item: 'Zig', category: 'language' }]);
+    expect(unmapped).toEqual([{ item: 'Gleam', category: 'language' }]);
   });
 
   test('detects unmapped framework', () => {
@@ -74,7 +74,7 @@ describe('getUnmappedItems', () => {
 
   test('detects multiple unmapped items across categories', () => {
     const profile: TestProfile = {
-      languages: ['Zig'],
+      languages: ['Gleam'],
       frameworks: ['Remix'],
       tools: ['Nix'],
       topics: ['Homelab'],
@@ -82,7 +82,7 @@ describe('getUnmappedItems', () => {
 
     const unmapped = getUnmappedItems(profile as any);
     expect(unmapped).toHaveLength(4);
-    expect(unmapped).toContainEqual({ item: 'Zig', category: 'language' });
+    expect(unmapped).toContainEqual({ item: 'Gleam', category: 'language' });
     expect(unmapped).toContainEqual({ item: 'Remix', category: 'framework' });
     expect(unmapped).toContainEqual({ item: 'Nix', category: 'tool' });
     expect(unmapped).toContainEqual({ item: 'Homelab', category: 'topic' });
@@ -90,12 +90,12 @@ describe('getUnmappedItems', () => {
 
   test('excludes items that already have resolved mappings', () => {
     const profile: TestProfile = {
-      languages: ['Zig'],
+      languages: ['Gleam'],
       frameworks: [],
       tools: [],
       topics: ['Homelab'],
       resolvedMappings: {
-        'Zig': { subreddits: ['Zig'], lobstersTags: ['zig'], devtoTags: ['zig'] },
+        'Gleam': { lobstersTags: ['gleam'], devtoTags: ['gleam'] },
       },
     };
 
@@ -141,7 +141,7 @@ describe('resolveSourcesForItem', () => {
       content: [{
         type: 'text',
         text: JSON.stringify({
-          subreddits: ['selfhosted', 'homelab'],
+          githubRepo: '',
           lobstersTags: ['selfhosted'],
           devtoTags: ['homelab', 'selfhosted'],
         }),
@@ -156,7 +156,6 @@ describe('resolveSourcesForItem', () => {
     const result = await resolveSourcesForItem({ anthropic: 'test-api-key' }, 'Homelab', 'topic');
 
     expect(result).toEqual({
-      subreddits: ['selfhosted', 'homelab'],
       lobstersTags: ['selfhosted'],
       devtoTags: ['homelab', 'selfhosted'],
     });
@@ -173,13 +172,13 @@ describe('resolveSourcesForItem', () => {
           stop_reason: 'end_turn',
           content: [{
             type: 'text',
-            text: JSON.stringify({ subreddits: [], lobstersTags: [], devtoTags: [] }),
+            text: JSON.stringify({ lobstersTags: [], devtoTags: [] }),
           }],
         }),
       });
     }) as any;
 
-    await resolveSourcesForItem({ anthropic: 'test-api-key' }, 'Zig', 'language');
+    await resolveSourcesForItem({ anthropic: 'test-api-key' }, 'Gleam', 'language');
 
     expect(capturedRequest.url).toBe('https://api.anthropic.com/v1/messages');
     expect(capturedRequest.options.method).toBe('POST');
@@ -191,7 +190,7 @@ describe('resolveSourcesForItem', () => {
     expect(body.output_config.format.schema.additionalProperties).toBe(false);
     expect(body.tool_choice).toBeUndefined();
     expect(body.messages[0].content).toContain('language');
-    expect(body.messages[0].content).toContain('Zig');
+    expect(body.messages[0].content).toContain('Gleam');
   });
 
   test('returns null on API error', async () => {
@@ -235,7 +234,7 @@ describe('resolveSourcesForItem', () => {
         content: [{
           type: 'text',
           text: JSON.stringify({
-            subreddits: ['homelab'],
+            githubRepo: 'home/lab',
             // lobstersTags and devtoTags missing
           }),
         }],
@@ -245,9 +244,9 @@ describe('resolveSourcesForItem', () => {
     const result = await resolveSourcesForItem({ anthropic: 'test-api-key' }, 'Homelab', 'topic');
 
     expect(result).toEqual({
-      subreddits: ['homelab'],
       lobstersTags: [],
       devtoTags: [],
+      githubRepo: 'home/lab',
     });
   });
 });
@@ -275,7 +274,6 @@ describe('resolved mappings integration', () => {
         content: [{
           type: 'text',
           text: JSON.stringify({
-            subreddits: ['selfhosted', 'homelab'],
             lobstersTags: ['selfhosted'],
             devtoTags: ['homelab'],
           }),
@@ -300,7 +298,7 @@ describe('resolved mappings integration', () => {
       tools: [],
       topics: ['ObscureTopic'],
       resolvedMappings: {
-        'ObscureTopic': { subreddits: [], lobstersTags: [], devtoTags: [] },
+        'ObscureTopic': { lobstersTags: [], devtoTags: [] },
       },
     };
 
@@ -311,8 +309,11 @@ describe('resolved mappings integration', () => {
 });
 
 // Import additional functions for testing
-import { curateGeneralFeeds, formatItemsForPrompt, formatWebSearchForPrompt, type FeedItem, type WebSearchResult } from './feeds';
-import { searchWithAnthropic } from './search';
+import { curateGeneralFeeds, formatItemsForPrompt, formatWebSearchForPrompt, type FeedItem } from './feeds';
+import { buildSearchQueries, parseResultDate, searchWithAnthropic, searchWithSerper, type WebSearchResult } from './search';
+import { getFeedSources, hasSource, LOBSTERS_TAGS } from './sources';
+import { LANGUAGES, FRAMEWORKS, TOOLS, TOPICS } from './constants';
+import { buildPrompt } from './prompt';
 
 describe('curateGeneralFeeds', () => {
   const originalFetch = globalThis.fetch;
@@ -596,4 +597,61 @@ describe('formatWebSearchForPrompt', () => {
     const formatted = formatWebSearchForPrompt([]);
     expect(formatted).toBe('');
   });
+});
+
+describe('search queries and dates', () => {
+  test('cover every category before repeating one, without duplicates', () => {
+    const queries = buildSearchQueries({ languages: ['Rust', 'Go', 'Zig'], frameworks: ['Svelte'], tools: ['Docker'], topics: ['AI'] });
+    expect(queries).toHaveLength(5);
+    for (const name of ['Rust', 'Svelte', 'AI', 'Docker', 'Go']) expect(queries.filter(q => q.startsWith(name))).toHaveLength(1);
+    expect(buildSearchQueries({})).toEqual([]);
+  });
+
+  test('result dates are understood in every format providers use', () => {
+    const now = Date.UTC(2026, 11, 29, 12);
+    expect(parseResultDate('3 hours ago', now)).toBe('2026-12-29');
+    expect(parseResultDate('2 weeks ago', now)).toBe('2026-12-15');
+    expect(parseResultDate('Dec 27, 2026', now)).toBe('2026-12-27');
+    expect(parseResultDate('2026-12-27T10:00:00Z', now)).toBe('2026-12-27');
+    expect(parseResultDate('unknown', now)).toBeUndefined();
+    expect(parseResultDate(undefined, now)).toBeUndefined();
+  });
+
+  test('Serper results older than the window are dropped', async () => {
+    const real = globalThis.fetch;
+    globalThis.fetch = (async () => Response.json({ news: [
+      { title: 'New', link: 'https://new', snippet: 's', date: '5 hours ago' },
+      { title: 'Old', link: 'https://old', snippet: 's', date: '6 days ago' },
+      { title: 'Undated', link: 'https://undated' },
+    ] })) as any;
+    const results = await searchWithSerper('k', ['q'], { windowDays: 2 });
+    globalThis.fetch = real;
+    expect(results.map(r => r.title)).toEqual(['New', 'Undated']);
+  });
+});
+
+describe('sources', () => {
+  test('every built-in choice has somewhere to look, using real Lobste.rs tags', () => {
+    const profile = { languages: LANGUAGES, frameworks: FRAMEWORKS, tools: TOOLS, topics: TOPICS };
+    expect(Object.values(profile).flat().filter(item => !hasSource(item))).toEqual([]);
+    expect(getFeedSources(profile).lobstersTags.every(tag => LOBSTERS_TAGS.includes(tag))).toBe(true);
+  });
+
+  test('custom items use their looked-up sources', () => {
+    const { lobstersTags, devtoTags, releases } = getFeedSources({
+      languages: ['Gleam', 'constructor'],
+      resolvedMappings: { Gleam: { lobstersTags: ['gleam', 'made-up'], devtoTags: ['gleam'], githubRepo: 'gleam-lang/gleam' } },
+    });
+    expect(lobstersTags).toEqual(['gleam']);
+    expect(devtoTags).toEqual(['gleam']);
+    expect(releases).toEqual([{ name: 'Gleam', from: 'gleam-lang/gleam' }]);
+  });
+});
+
+test('the prompt lists what the last diff covered, not its text', () => {
+  const profile = { name: 'T', languages: [], frameworks: [], tools: [], topics: [] };
+  const { user } = buildPrompt(profile, 'feeds', new Date().toISOString(),
+    '- **[Rust 1.80](https://r)** (3 [HN](https://h) pts) — long description\n- **Plain** — more');
+  expect(user).toContain('- Rust 1.80\n- Plain');
+  expect(user).not.toContain('long description');
 });

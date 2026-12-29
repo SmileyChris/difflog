@@ -5,7 +5,7 @@
 import type { Diff } from '$lib/stores/history.svelte';
 import { buildPrompt, type DiffPrompt } from '$lib/utils/prompt';
 import type { ResolvedMapping, ApiKeys, ProviderSelections, ModelSelections } from '$lib/utils/sync';
-import { getUnmappedItems, resolveSourcesForItem, curateGeneralFeeds, formatItemsForPrompt, formatWebSearchForPrompt, type FeedItem } from '$lib/utils/feeds';
+import { getUnmappedItems, resolveSourcesForItem, curateGeneralFeeds, formatItemsForPrompt, formatWebSearchForPrompt, type FeedItem, type Feeds } from '$lib/utils/feeds';
 import { searchWeb } from '$lib/utils/search';
 import { synthesizeDiff } from '$lib/utils/llm';
 import { resolveModel } from '$lib/utils/providers';
@@ -41,11 +41,12 @@ export interface GenerateResult {
 let _stageCache: {
 	timestamp: number;
 	profileHash: string;
-	feedContext: string;
-	webContext: string;
+	/** Spent on search and curation */
+	gatheringCost: number;
 	prompt: DiffPrompt;
 } | null = null;
 
+const FEEDS_TIMEOUT = 45_000;
 const CACHE_TTL = 15 * 60 * 1000; // 15 minutes
 
 function computeProfileHash(options: GenerateOptions): string {
@@ -152,12 +153,17 @@ export async function generateDiffContent(options: GenerateOptions): Promise<Gen
 		gemini: profile.apiKeys?.gemini
 	};
 
+	const synthesisProvider = profile.providerSelections?.synthesis || 'anthropic';
+	let gatheringCost = 0;
+	const onCost = (usd: number) => { gatheringCost += usd; };
+
 	let prompt: DiffPrompt;
 	const canResume = isCacheValid(options) && _stageCache?.prompt;
 
 	if (canResume && _stageCache) {
 		// Resume from cache — skip feed/search/prompt stages
 		prompt = _stageCache.prompt;
+		gatheringCost = _stageCache.gatheringCost;
 	} else {
 		// Clear stale cache and run full pipeline
 		_stageCache = null;
@@ -172,7 +178,7 @@ export async function generateDiffContent(options: GenerateOptions): Promise<Gen
 			console.log(`Resolving ${unmapped.length} custom item(s):`, unmapped.map((u) => u.item));
 			const newMappings = { ...profile.resolvedMappings };
 			await runLimited(unmapped, 4, async ({ item, category }) => {
-				const mapping = await resolveSourcesForItem(keys, item, category, curationProvider, curationModel);
+				const mapping = await resolveSourcesForItem(keys, item, category, curationProvider, curationModel, onCost);
 				// Leave failures unmapped so the next diff tries again
 				if (mapping) newMappings[item] = mapping;
 			});
@@ -182,53 +188,50 @@ export async function generateDiffContent(options: GenerateOptions): Promise<Gen
 
 		const windowDays = calculateWindowDays(lastDiffDate);
 
-		// Fetch feeds and web search in parallel
-		const feedUrl = options.apiHost ? `${options.apiHost}/api/feeds` : '/api/feeds';
-		const [webSearchResults, feedRes] = await Promise.all([
-			searchWeb(keys, currentProfile, windowDays, profile.providerSelections?.search).catch(() => []),
-			fetch(feedUrl, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					languages: currentProfile.languages || [],
-					frameworks: currentProfile.frameworks || [],
-					tools: currentProfile.tools || [],
-					topics: currentProfile.topics || [],
-					resolvedMappings: currentProfile.resolvedMappings || {}
-				})
-			}).catch(() => null)
+		// Search the web while fetching feeds and picking the relevant stories from them
+		const [webSearchResults, feedItems] = await Promise.all([
+			searchWeb(keys, currentProfile, profile.providerSelections?.search, { windowDays, onCost }).catch(() => []),
+			fetchFeedItems()
 		]);
 
-		// Process feed data
-		let feedContext = '';
-		if (feedRes?.ok) {
+		async function fetchFeedItems(): Promise<FeedItem[]> {
 			try {
-				const feedData = (await feedRes.json()) as { feeds: Record<string, FeedItem[]> };
-				const feeds = feedData.feeds || {};
-
-				const generalItems: FeedItem[] = [...(feeds.hn || []), ...(feeds.lobsters || [])];
-				let curatedGeneral: FeedItem[] = generalItems;
-				if (generalItems.length > 0) {
-					curatedGeneral = await curateGeneralFeeds(keys, generalItems, currentProfile, curationProvider, curationModel);
-				}
-
-				const allItems: FeedItem[] = [
-					...curatedGeneral,
-					...(feeds.reddit || []),
-					...(feeds.github || []),
-					...(feeds.devto || [])
+				const res = await fetch(`${options.apiHost ?? ''}/api/feeds`, {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						languages: currentProfile.languages || [],
+						frameworks: currentProfile.frameworks || [],
+						tools: currentProfile.tools || [],
+						topics: currentProfile.topics || [],
+						resolvedMappings: currentProfile.resolvedMappings || {},
+						windowDays
+					}),
+					signal: AbortSignal.timeout(FEEDS_TIMEOUT)
+				});
+				if (!res.ok) return [];
+				const { feeds = {} } = (await res.json()) as { feeds?: Feeds };
+				const general = [...(feeds.hn || []), ...(feeds.lobsters || [])];
+				return [
+					...(await curateGeneralFeeds(keys, general, currentProfile, curationProvider, curationModel, onCost)),
+					...(feeds.devto || []),
+					...(feeds.releases || []),
+					...(feeds.advisories || []),
+					...(feeds.github || [])
 				];
-
-				feedContext = formatItemsForPrompt(allItems);
-			} catch {
-				// Feed processing failed, continue without feed context
+			} catch (e) {
+				console.warn('Fetching feeds failed:', e);
+				return [];
 			}
 		}
 
-		// Process web search results
-		const webContext = webSearchResults.length > 0
-			? formatWebSearchForPrompt(webSearchResults)
-			: '';
+		// Without sources a model makes up news. Perplexity does its own searching.
+		if (feedItems.length === 0 && webSearchResults.length === 0 && synthesisProvider !== 'perplexity') {
+			throw new Error('No news sources could be reached. Check your connection and try again.');
+		}
+
+		const feedContext = formatItemsForPrompt(feedItems);
+		const webContext = formatWebSearchForPrompt(webSearchResults);
 
 		// Build prompt
 		prompt = buildPrompt(
@@ -243,13 +246,11 @@ export async function generateDiffContent(options: GenerateOptions): Promise<Gen
 		_stageCache = {
 			timestamp: Date.now(),
 			profileHash: computeProfileHash(options),
-			feedContext,
-			webContext,
+			gatheringCost,
 			prompt
 		};
 	}
 
-	const synthesisProvider = profile.providerSelections?.synthesis || 'anthropic';
 	const synthesisModel = resolveModel(synthesisProvider, 'synthesis', profile.modelSelections);
 	const maxTokens = DEPTH_TOKEN_LIMITS[selectedDepth] || 8192;
 
@@ -272,7 +273,7 @@ export async function generateDiffContent(options: GenerateOptions): Promise<Gen
 		content: cleanedContent,
 		generated_at: new Date().toISOString(),
 		duration_seconds: Math.round((Date.now() - startTime) / 1000),
-		cost,
+		cost: cost === undefined ? undefined : cost + gatheringCost,
 		window_days: calculateWindowDays(lastDiffDate)
 	};
 

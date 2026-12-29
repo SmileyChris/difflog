@@ -32,18 +32,23 @@ const MODEL_PRICING: Record<string, { inputPer1M: number; outputPer1M: number }>
   'perplexity/glm-5.3':   { inputPer1M: 1.40, outputPer1M: 4.40 },
 };
 
-// Provider search pricing
-const SEARCH_PRICING: Record<string, { perRequest: number }> = {
-  serper:     { perRequest: 0.001 },  // $1/1k (2500 free)
-  perplexity: { perRequest: 0.005 },  // Search API, $5/1k
-  openai:     { perRequest: 0.01 },   // web_search tool, $10/1k
-  anthropic:  { perRequest: 0.01 },   // Via Sonnet web_search tool
+// Provider search pricing, and how many billed requests a diff typically makes
+const SEARCH_PRICING: Record<string, { perRequest: number; perDiff: number }> = {
+  serper:     { perRequest: 0.001, perDiff: 5 },  // $1/1k (2500 free)
+  perplexity: { perRequest: 0.001, perDiff: 1 },  // Search API "fast", $1/1k; all queries go in one request
+  openai:     { perRequest: 0.01,  perDiff: 5 },  // web_search tool, $10/1k
+  anthropic:  { perRequest: 0.01,  perDiff: 5 },  // Via Sonnet web_search tool
 };
+
+/** Typical search fee for one diff. Model tokens for OpenAI and Anthropic come on top. */
+export function estimateSearchCost(provider: string): number {
+  return calculateSearchCost(provider, SEARCH_PRICING[provider]?.perDiff ?? 0);
+}
 
 /**
  * Calculate search cost
  */
-export function calculateSearchCost(provider: string, requestCount: number): number {
+export function calculateSearchCost(provider: string, requestCount = 1): number {
   const pricing = SEARCH_PRICING[provider];
   if (!pricing) return 0;
   return requestCount * pricing.perRequest;
@@ -61,8 +66,8 @@ export function getModelPricing(model: string): { inputPer1M: number; outputPer1
  */
 export const TYPICAL_USAGE: Record<ProviderStep, { input: number; output: number }> = {
   search: { input: 0, output: 0 },
-  curation: { input: 500, output: 100 },
-  synthesis: { input: 3000, output: 5000 },
+  curation: { input: 2500, output: 600 }, // about 80 headlines, and some reasoning
+  synthesis: { input: 7000, output: 6000 }, // sources in, diff and reasoning out
 };
 
 /**
@@ -102,31 +107,29 @@ export function estimateDiffCost(selections: {
   let min = 0;
   let max = 0;
 
-  // Search: ~5 requests typical
   if (selections.search) {
-    const cost = calculateSearchCost(selections.search, 5);
+    const cost = estimateSearchCost(selections.search);
     min += cost;
     max += cost;
     breakdown.push(`Search (${selections.search}): ~$${cost.toFixed(4)}`);
   }
 
-  // Curation: ~500 input, ~100 output tokens typical
   if (selections.curation) {
     const model = resolveModel(selections.curation, 'curation', models);
     if (model) {
-      const cost = calculateLLMCost(model, 500, 100);
+      const cost = estimateModelStepCost(model, 'curation');
       min += cost;
       max += cost * 2;
       breakdown.push(`Curation (${model}): ~$${cost.toFixed(4)}`);
     }
   }
 
-  // Synthesis: ~2000 input, ~2000-8000 output tokens depending on depth
+  // Synthesis: output depends on depth
   if (selections.synthesis) {
     const model = resolveModel(selections.synthesis, 'synthesis', models);
     if (model) {
-      const minCost = calculateLLMCost(model, 2000, 2000);
-      const maxCost = calculateLLMCost(model, 4000, 8000);
+      const minCost = calculateLLMCost(model, 5000, 3000);
+      const maxCost = calculateLLMCost(model, 10_000, 16_000);
       min += minCost;
       max += maxCost;
       breakdown.push(`Synthesis (${model}): $${minCost.toFixed(4)}-${maxCost.toFixed(4)}`);

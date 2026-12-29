@@ -1,13 +1,55 @@
-// Web search providers - Serper (Google) with fallback to Anthropic's tool
+// Web search providers
 
 import { getDefaultModel } from './providers';
 import { callOpenAI, openAIContent, openAIText, type OpenAIResponse } from './openai';
 import { ANTHROPIC_FALLBACK_BETA } from './anthropic';
+import { calculateLLMCost, calculateSearchCost } from './pricing';
+import { interleave } from './sources';
 
 export interface WebSearchResult {
   title: string;
   url: string;
   snippet: string;
+  /** YYYY-MM-DD, when known */
+  date?: string;
+}
+
+export interface SearchOptions {
+  windowDays?: number;
+  onCost?: (usd: number) => void;
+}
+
+/** Plain search APIs answer in a second or two. Model-driven ones run several searches. */
+const SEARCH_TIMEOUT = 30_000;
+const AGENT_SEARCH_TIMEOUT = 90_000;
+const MAX_QUERIES = 5;
+
+const DAY = 86_400_000;
+const isoDay = (time: number) => new Date(time).toISOString().slice(0, 10);
+
+/** Turn "3 hours ago", "2 weeks ago", "Dec 27, 2026" or "2026-12-27" into YYYY-MM-DD. */
+export function parseResultDate(text: string | undefined, now = Date.now()): string | undefined {
+  if (!text) return undefined;
+  const ago = text.match(/^(\d+)\s*(min|hour|day|week|month|year)/i);
+  if (ago) {
+    const units: Record<string, number> = { min: 60_000, hour: 3_600_000, day: DAY, week: 7 * DAY, month: 30 * DAY, year: 365 * DAY };
+    return isoDay(now - Number(ago[1]) * units[ago[2].toLowerCase()]);
+  }
+  if (/^\d{4}-\d{2}-\d{2}/.test(text)) return text.slice(0, 10);
+  // Read other formats as UTC, or the day shifts with the user's timezone
+  const time = Date.parse(`${text} UTC`);
+  return Number.isNaN(time) ? undefined : isoDay(time);
+}
+
+/** Drop repeats, and results known to be older than the window. */
+function tidyResults(results: WebSearchResult[], windowDays: number): WebSearchResult[] {
+  const earliest = isoDay(Date.now() - (windowDays + 1) * DAY);
+  const seen = new Set<string>();
+  return results.filter(({ url, date }) => {
+    if (seen.has(url) || (date && date < earliest)) return false;
+    seen.add(url);
+    return true;
+  });
 }
 
 interface SerperResult {
@@ -28,17 +70,13 @@ interface SerperResponse {
 export async function searchWithSerper(
   apiKey: string,
   queries: string[],
-  windowDays: number = 7
+  { windowDays = 7, onCost }: SearchOptions = {}
 ): Promise<WebSearchResult[]> {
   // Map window days to Google's tbs parameter
   const tbs = windowDays <= 1 ? 'qdr:d' : windowDays <= 7 ? 'qdr:w' : 'qdr:m';
 
-  const results: WebSearchResult[] = [];
-  const seen = new Set<string>();
-
-  // Run queries in parallel, limit to 5
   const queryResults = await Promise.allSettled(
-    queries.slice(0, 5).map(async (q) => {
+    queries.slice(0, MAX_QUERIES).map(async (q) => {
       const res = await fetch('https://google.serper.dev/news', {
         method: 'POST',
         headers: {
@@ -51,32 +89,30 @@ export async function searchWithSerper(
           autocorrect: false,
           num: 10,
         }),
+        signal: AbortSignal.timeout(SEARCH_TIMEOUT),
       });
 
       if (!res.ok) {
         console.warn(`Serper news search failed for "${q}": ${res.status}`);
         return [];
       }
+      onCost?.(calculateSearchCost('serper'));
 
       const data: SerperResponse = await res.json();
       return (data.news || []).map((item) => ({
         title: item.title,
         url: item.link,
-        snippet: item.snippet,
+        snippet: item.snippet ?? '',
+        date: parseResultDate(item.date),
       }));
     })
   );
 
-  for (const result of queryResults) {
-    if (result.status === 'fulfilled') {
-      for (const item of result.value) {
-        if (!seen.has(item.url)) {
-          seen.add(item.url);
-          results.push(item);
-        }
-      }
-    }
-  }
+  // Take turns between queries, so the most relevant hits of each come first
+  const results = tidyResults(
+    interleave(queryResults.map(r => (r.status === 'fulfilled' ? r.value : []))),
+    windowDays
+  );
 
   console.log(`Serper news search found ${results.length} results from ${queries.length} queries`);
   return results;
@@ -93,29 +129,13 @@ interface ProfileForSearch {
  * Build targeted search queries from a user profile
  */
 export function buildSearchQueries(profile: ProfileForSearch): string[] {
-  const queries: string[] = [];
-  const techs = [
-    ...(profile.languages || []),
-    ...(profile.frameworks || []),
-    ...(profile.tools || []),
-  ];
-
-  // Technology-specific queries (limit to top 3)
-  for (const tech of techs.slice(0, 3)) {
-    queries.push(`${tech} release announcement`);
-  }
-
-  // Add a general "news" query for primary tech
-  if (techs.length > 0) {
-    queries.push(`${techs[0]} news updates`);
-  }
-
-  // Topic-specific queries
-  for (const topic of (profile.topics || []).slice(0, 2)) {
-    queries.push(`${topic} developer news`);
-  }
-
-  return queries;
+  // Take turns between categories: five languages shouldn't push out every framework and topic
+  return interleave([
+    (profile.languages || []).map(name => `${name} programming language news`),
+    (profile.frameworks || []).map(name => `${name} release news`),
+    (profile.topics || []).map(name => `${name} developer news`),
+    (profile.tools || []).map(name => `${name} release news`),
+  ]).slice(0, MAX_QUERIES);
 }
 
 /**
@@ -132,25 +152,26 @@ function buildSearchPrompt(profile: ProfileForSearch, windowDays: number): strin
 
   if (!technologies && !topics) return null;
 
-  return `Search for recent developer news from the past ${windowDays} days relevant to:
+  return `Today is ${isoDay(Date.now())}. Search for developer news published since ${isoDay(Date.now() - windowDays * DAY)} relevant to:
 - Technologies: ${technologies || 'general programming'}
 - Topics: ${topics || 'general tech'}
 
 Find releases, announcements, blog posts, and significant developments. Search for specific technologies and topics.
 
 List each finding as a single line in this exact format:
-ITEM: "Title" | URL | Brief description (1 sentence)
+ITEM: "Title" | URL | Publication date as YYYY-MM-DD, or "unknown" | Brief description (1 sentence)
 
-Find 5-10 relevant items. Only include items with real URLs you found.`;
+Find 5-10 relevant items. Only include items with real URLs you found. Leave out anything older.`;
 }
 
 /** Parse the `ITEM:` lines requested by buildSearchPrompt. */
 function parseSearchItems(text: string): WebSearchResult[] {
   const results: WebSearchResult[] = [];
   for (const line of text.split('\n')) {
-    const match = line.match(/^ITEM:\s*"([^"]+)"\s*\|\s*(https?:\/\/[^\s|]+)\s*\|\s*(.+)$/i);
+    const match = line.match(/^ITEM:\s*"(.+?)"\s*\|\s*(https?:\/\/[^\s|]+)\s*\|\s*(?:(\d{4}-\d{2}-\d{2}|unknown)\s*\|\s*)?(.+)$/i);
     if (match) {
-      results.push({ title: match[1].trim(), url: match[2].trim(), snippet: match[3].trim() });
+      const [, title, url, date, snippet] = match;
+      results.push({ title: title.trim(), url, snippet: snippet.trim(), date: parseResultDate(date) });
     }
   }
   return results;
@@ -162,7 +183,7 @@ function parseSearchItems(text: string): WebSearchResult[] {
 export async function searchWithAnthropic(
   apiKey: string,
   profile: ProfileForSearch,
-  windowDays: number = 7
+  { windowDays = 7, onCost }: SearchOptions = {}
 ): Promise<WebSearchResult[]> {
   const prompt = buildSearchPrompt(profile, windowDays);
   if (!prompt) return [];
@@ -192,6 +213,7 @@ export async function searchWithAnthropic(
           content: prompt,
         }],
       }),
+      signal: AbortSignal.timeout(AGENT_SEARCH_TIMEOUT),
     });
 
     if (!res.ok) {
@@ -199,7 +221,16 @@ export async function searchWithAnthropic(
       return [];
     }
 
-    const result = (await res.json()) as { content?: { type: string; text?: string; citations?: any[] }[] };
+    const result = (await res.json()) as {
+      content?: { type: string; text?: string; citations?: any[] }[];
+      usage?: { input_tokens: number; output_tokens: number; server_tool_use?: { web_search_requests?: number } };
+    };
+    if (result.usage) {
+      onCost?.(
+        calculateLLMCost(getDefaultModel('anthropic', 'search')!, result.usage.input_tokens, result.usage.output_tokens) +
+        calculateSearchCost('anthropic', result.usage.server_tool_use?.web_search_requests ?? 0)
+      );
+    }
     const results: WebSearchResult[] = [];
 
     for (const block of result.content || []) {
@@ -224,7 +255,7 @@ export async function searchWithAnthropic(
     }
 
     console.log(`Anthropic web search found ${results.length} items`);
-    return results;
+    return tidyResults(results, windowDays);
   } catch (e) {
     console.warn('Anthropic web search error:', e);
     return [];
@@ -237,7 +268,7 @@ export async function searchWithAnthropic(
 export async function searchWithOpenAI(
   apiKey: string,
   profile: ProfileForSearch,
-  windowDays: number = 7
+  { windowDays = 7, onCost }: SearchOptions = {}
 ): Promise<WebSearchResult[]> {
   const prompt = buildSearchPrompt(profile, windowDays);
   if (!prompt) return [];
@@ -250,7 +281,7 @@ export async function searchWithOpenAI(
       reasoning: { effort: 'low' },
       tools: [{ type: 'web_search' }],
       max_tool_calls: 5,
-    });
+    }, AGENT_SEARCH_TIMEOUT);
 
     if (!res.ok) {
       console.warn(`OpenAI web search failed: ${res.status}`);
@@ -258,6 +289,12 @@ export async function searchWithOpenAI(
     }
 
     const data = (await res.json()) as OpenAIResponse;
+    if (data.usage) {
+      onCost?.(
+        calculateLLMCost(getDefaultModel('openai', 'search')!, data.usage.input_tokens, data.usage.output_tokens) +
+        calculateSearchCost('openai', data.output?.filter(o => o.type === 'web_search_call').length ?? 0)
+      );
+    }
     const results = parseSearchItems(openAIText(data));
 
     // Add cited pages the model didn't list
@@ -268,7 +305,7 @@ export async function searchWithOpenAI(
     }
 
     console.log(`OpenAI web search found ${results.length} items`);
-    return results;
+    return tidyResults(results, windowDays);
   } catch (e) {
     console.warn('OpenAI web search error:', e);
     return [];
@@ -288,12 +325,13 @@ interface ApiKeys {
 export async function searchWithPerplexity(
   apiKey: string,
   profile: ProfileForSearch,
-  windowDays: number
+  { windowDays = 7, onCost }: SearchOptions = {}
 ): Promise<WebSearchResult[]> {
-  const queries = buildSearchQueries(profile).slice(0, 5); // API limit
+  const queries = buildSearchQueries(profile);
   if (queries.length === 0) return [];
 
   try {
+    const [year, month, day] = isoDay(Date.now() - windowDays * DAY).split('-');
     const res = await fetch('https://api.perplexity.ai/search', {
       method: 'POST',
       headers: {
@@ -302,10 +340,12 @@ export async function searchWithPerplexity(
       },
       body: JSON.stringify({
         query: queries,
+        search_type: 'fast',
         max_results: 20, // combined across all queries
         max_tokens_per_page: 200,
-        search_recency_filter: windowDays <= 1 ? 'day' : windowDays <= 7 ? 'week' : 'month',
+        search_after_date_filter: `${month}/${day}/${year}`,
       }),
+      signal: AbortSignal.timeout(SEARCH_TIMEOUT),
     });
 
     if (!res.ok) {
@@ -313,14 +353,11 @@ export async function searchWithPerplexity(
       return [];
     }
 
+    onCost?.(calculateSearchCost('perplexity'));
     const data = (await res.json()) as { results?: WebSearchResult[] };
-    const seen = new Set<string>();
-    const results: WebSearchResult[] = [];
-    for (const { title, url, snippet } of data.results || []) {
-      if (seen.has(url)) continue;
-      seen.add(url);
-      results.push({ title, url, snippet: snippet.replace(/\s+/g, ' ').trim() });
-    }
+    const results = tidyResults((data.results || []).map(({ title, url, snippet, date }) => ({
+      title, url, snippet: (snippet ?? '').replace(/\s+/g, ' ').trim(), date: parseResultDate(date)
+    })), windowDays);
 
     console.log(`Perplexity search found ${results.length} items`);
     return results;
@@ -339,55 +376,24 @@ export async function searchWithPerplexity(
 export async function searchWeb(
   keys: ApiKeys,
   profile: ProfileForSearch,
-  windowDays: number = 7,
-  preferredProvider?: string | null
+  preferredProvider?: string | null,
+  options: SearchOptions = {}
 ): Promise<WebSearchResult[]> {
   if (preferredProvider === null) return [];
 
-  if (preferredProvider) {
-    switch (preferredProvider) {
-      case 'serper':
-        if (keys.serper) {
-          const queries = buildSearchQueries(profile);
-          return queries.length > 0 ? searchWithSerper(keys.serper, queries, windowDays) : [];
-        }
-        break;
-      case 'perplexity':
-        if (keys.perplexity) return searchWithPerplexity(keys.perplexity, profile, windowDays);
-        break;
-      case 'openai':
-        if (keys.openai) return searchWithOpenAI(keys.openai, profile, windowDays);
-        break;
-      case 'anthropic':
-        if (keys.anthropic) return searchWithAnthropic(keys.anthropic, profile, windowDays);
-        break;
-    }
-    console.warn(`Skipping web search: no API key for ${preferredProvider}`);
+  const order = ['serper', 'perplexity', 'openai', 'anthropic'] as const;
+  const provider = preferredProvider ?? order.find(p => keys[p]);
+  if (!provider) return [];
+  if (!keys[provider as keyof ApiKeys]) {
+    console.warn(`Skipping web search: no API key for ${provider}`);
     return [];
   }
 
-  // Prefer Serper (cheapest, $1/1k)
-  if (keys.serper) {
-    const queries = buildSearchQueries(profile);
-    if (queries.length > 0) {
-      return searchWithSerper(keys.serper, queries, windowDays);
-    }
+  switch (provider) {
+    case 'serper': return searchWithSerper(keys.serper!, buildSearchQueries(profile), options);
+    case 'perplexity': return searchWithPerplexity(keys.perplexity!, profile, options);
+    case 'openai': return searchWithOpenAI(keys.openai!, profile, options);
+    case 'anthropic': return searchWithAnthropic(keys.anthropic!, profile, options);
+    default: return [];
   }
-
-  // Try Perplexity (mid-tier)
-  if (keys.perplexity) {
-    return searchWithPerplexity(keys.perplexity, profile, windowDays);
-  }
-
-  // Same search fee as Anthropic, but cheaper tokens
-  if (keys.openai) {
-    return searchWithOpenAI(keys.openai, profile, windowDays);
-  }
-
-  // Fall back to Anthropic's web search tool (most expensive)
-  if (keys.anthropic) {
-    return searchWithAnthropic(keys.anthropic, profile, windowDays);
-  }
-
-  return [];
 }

@@ -51,7 +51,7 @@
       <div>
         <strong>Get the highlights</strong>
         <span
-          >Relevant news, releases, and discussions from HN, GitHub, Reddit, and
+          >Relevant news, releases, and discussions from HN, GitHub, Lobsters, and
           more</span
         >
       </div>

@@ -19,7 +19,7 @@ function mockProviders(): string[] {
 		hosts.push(url.host);
 		if (url.host === 'google.serper.dev') return Response.json({ news: [] });
 		const diff = { title: 'T', content: 'C' };
-		const answer = JSON.stringify({ ...diff, indices: [0], lobstersTags: ['x'], devtoTags: ['x'], subreddits: [] });
+		const answer = JSON.stringify({ ...diff, indices: [0], lobstersTags: ['x'], devtoTags: ['x'], githubRepo: '' });
 		if (url.host === 'api.openai.com') {
 			return Response.json({
 				status: 'completed',
@@ -76,5 +76,25 @@ describe('provider choices', () => {
 			onMappingsResolved: (m) => { mappings = m; },
 		});
 		expect(mappings.Gleam.devtoTags).toEqual(['x']);
+	});
+});
+
+describe('sources', () => {
+	const setup = { apiKeys: { openai: 'o' }, providerSelections: { search: null, curation: 'openai', synthesis: 'openai' } };
+
+	test('no sources at all is an error, not a made-up diff', async () => {
+		const hosts = mockProviders();
+		const answer = globalThis.fetch;
+		globalThis.fetch = (async (input: string, init?: RequestInit) =>
+			String(input).endsWith('/api/feeds') ? new Response('', { status: 500 }) : answer(input, init)) as unknown as typeof fetch;
+		await expect(generateDiffContent(options(setup))).rejects.toThrow('No news sources');
+		expect(hosts).toEqual([]);
+	});
+
+	test('cost includes curation as well as the diff', async () => {
+		mockProviders();
+		const { diff } = await generateDiffContent(options(setup));
+		const synthesis = (2 + 10) / 1e6, curation = (0.1 + 0.5) / 1e6;
+		expect(diff.cost).toBeCloseTo(synthesis + curation, 10);
 	});
 });
