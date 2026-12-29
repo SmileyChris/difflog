@@ -233,7 +233,8 @@ Options:
 				topics: profile.topics,
 				depth,
 				resolvedMappings: profile.resolvedMappings || {},
-				providerSelections: { synthesis: selections.synthesis || undefined },
+				customFocus: profile.customFocus,
+				providerSelections: profile.providerSelections,
 				modelSelections: profile.modelSelections,
 				apiKeys
 			},

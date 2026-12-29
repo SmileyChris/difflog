@@ -73,12 +73,6 @@ export async function startGeneration(callbacks: StartGenerationCallbacks): Prom
 				tools: profile.tools || [],
 				topics: profile.topics || [],
 				depth: (profile.depth as GenerationDepth) || 'standard',
-				providerSelections: {
-					synthesis: profile.providerSelections?.synthesis || undefined,
-				},
-				modelSelections: {
-					synthesis: profile.modelSelections?.synthesis ?? null,
-				},
 			},
 			selectedDepth,
 			lastDiffDate: lastDiff?.generated_at ?? null,

@@ -441,10 +441,10 @@ export function getUnmappedItems(profile: Profile): UnmappedItem[] {
 export async function resolveSourcesForItem(
   keys: ApiKeys,
   item: string,
-  category: 'language' | 'framework' | 'tool' | 'topic'
-): Promise<ResolvedMapping> {
-  const emptyMapping: ResolvedMapping = { subreddits: [], lobstersTags: [], devtoTags: [] };
-
+  category: 'language' | 'framework' | 'tool' | 'topic',
+  preferredProvider?: string | null,
+  model?: string | null
+): Promise<ResolvedMapping | null> {
   const prompt = `You're helping configure a developer news feed. Given the ${category} "${item}", suggest relevant sources. Be specific and practical.
 
 Return:
@@ -476,11 +476,11 @@ Only include sources that actually exist and are active. Prefer popular, well-es
     required: ['subreddits', 'lobstersTags', 'devtoTags']
   };
 
-  const result = await completeJson<ResolvedMapping>(keys, prompt, schema);
+  const result = await completeJson<ResolvedMapping>(keys, prompt, schema, { preferredProvider, model });
 
   if (!result) {
     console.warn(`AI source resolution failed for "${item}"`);
-    return emptyMapping;
+    return null;
   }
 
   return {

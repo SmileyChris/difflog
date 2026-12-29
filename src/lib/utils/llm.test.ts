@@ -178,6 +178,13 @@ describe('OpenAI', () => {
     expect(calls[0].body).toMatchObject({ tools: [{ type: 'web_search' }], max_tool_calls: 5 });
   });
 
+  test('search is skipped when turned off or when the chosen provider has no key', async () => {
+    const calls = mockFetch({});
+    expect(await searchWeb({ serper: 's' }, { languages: ['Rust'] }, 7, null)).toEqual([]);
+    expect(await searchWeb({ serper: 's' }, { languages: ['Rust'] }, 7, 'openai')).toEqual([]);
+    expect(calls).toHaveLength(0);
+  });
+
   test('search honours the selected provider', async () => {
     const calls = mockFetch({ status: 'completed', output: [] });
     await searchWeb({ openai: 'k', serper: 's' }, { languages: ['Rust'] }, 7, 'openai');

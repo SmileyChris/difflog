@@ -63,13 +63,6 @@ import type {
   ProfileCore
 } from '../types/sync';
 
-/**
- * Get Anthropic API key from profile
- */
-export function getAnthropicKey(profile: { apiKeys?: ApiKeys }): string | undefined {
-  return profile.apiKeys?.anthropic;
-}
-
 export interface Profile extends ProfileCore {
   apiKeys?: ApiKeys;
   salt?: string;
@@ -310,11 +303,9 @@ export async function shareProfile(
   profile: Profile,
   password: string
 ): Promise<{ passwordSalt: string; salt: string }> {
-  const anthropicKey = getAnthropicKey(profile);
-  if (!anthropicKey) throw new Error('Profile missing API key');
-
   // Build expanded blob: apiKeys + providerSelections + modelSelections + migrations
   const apiKeysRecord = buildApiKeysRecord(profile.apiKeys);
+  if (Object.keys(apiKeysRecord).length === 0) throw new Error('Profile missing API key');
   const blob: EncryptedKeysBlob = {
     apiKeys: apiKeysRecord,
     providerSelections: profile.providerSelections,
@@ -740,8 +731,6 @@ export async function updatePassword(
   oldPassword: string,
   newPassword: string
 ): Promise<{ passwordSalt: string; salt: string }> {
-  const anthropicKey = getAnthropicKey(profile);
-  if (!anthropicKey) throw new Error('Profile missing API key');
   if (!profile.passwordSalt) throw new Error('Profile missing password salt');
   if (!profile.salt) throw new Error('Profile missing encryption salt');
 

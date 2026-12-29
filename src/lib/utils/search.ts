@@ -332,8 +332,9 @@ export async function searchWithPerplexity(
 
 /**
  * Unified search function.
- * If preferredProvider is set and the key exists, use that provider directly.
- * Otherwise fall back: Serper (cheapest) > Perplexity > OpenAI > Anthropic (most expensive)
+ * `null` means the user turned search off. A chosen provider is the only one used:
+ * searches cost money, so we never bill a different provider than the one picked.
+ * With no choice recorded (`undefined`), fall back: Serper (cheapest) > Perplexity > OpenAI > Anthropic (most expensive)
  */
 export async function searchWeb(
   keys: ApiKeys,
@@ -341,7 +342,8 @@ export async function searchWeb(
   windowDays: number = 7,
   preferredProvider?: string | null
 ): Promise<WebSearchResult[]> {
-  // If a preferred provider is specified and its key exists, use it directly
+  if (preferredProvider === null) return [];
+
   if (preferredProvider) {
     switch (preferredProvider) {
       case 'serper':
@@ -360,7 +362,8 @@ export async function searchWeb(
         if (keys.anthropic) return searchWithAnthropic(keys.anthropic, profile, windowDays);
         break;
     }
-    // Preferred provider key not available — fall through to chain
+    console.warn(`Skipping web search: no API key for ${preferredProvider}`);
+    return [];
   }
 
   // Prefer Serper (cheapest, $1/1k)

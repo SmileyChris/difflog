@@ -5,7 +5,6 @@
 	import { ImportProfileModal, ShareProfileModal, ShareInfoModal } from "../profiles/modals";
 	import { createProfile } from "$lib/stores/operations.svelte";
 	import { profiles, activeProfileId, getProfile, isDemoProfile } from "$lib/stores/profiles.svelte";
-	import { getAnthropicKey } from "$lib/utils/sync";
 	import { SiteFooter, ChipSelector, InputField } from "$lib/components";
 	import {
 		DEPTHS,
@@ -148,8 +147,6 @@
 		const excludeId = isEditing ? activeProfileId.value : null;
 		for (const [id, p] of Object.entries(profiles.value)) {
 			if (excludeId && id === excludeId) continue;
-			const anthKey = getAnthropicKey(p);
-			if (anthKey && !keys.anthropic) keys.anthropic = anthKey;
 			if (p.apiKeys) {
 				for (const [providerId, key] of Object.entries(p.apiKeys)) {
 					if (key && !keys[providerId]) keys[providerId] = key;

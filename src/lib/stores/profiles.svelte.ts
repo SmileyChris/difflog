@@ -1,6 +1,6 @@
 import { browser } from '$app/environment';
 import { persist } from './persist.svelte';
-import { getAnthropicKey, type Profile } from '$lib/utils/sync';
+import type { Profile } from '$lib/utils/sync';
 
 // Persisted state
 const _profiles = persist<Record<string, Profile>>('difflog-profiles', {});
@@ -57,18 +57,14 @@ export function getProfile(): Profile | null {
 	return _activeProfileId.value ? _profiles.value[_activeProfileId.value] ?? null : null;
 }
 
-export function getApiKey(): string | null {
-	const profile = getProfile();
-	return profile ? getAnthropicKey(profile) ?? null : null;
-}
-
 export function isDemoProfile(profile?: Profile | null): boolean {
 	const p = profile ?? getProfile();
 	return p?.apiKeys?.anthropic === 'demo-key-placeholder';
 }
 
+/** True when there is an active profile. Which provider keys it has doesn't matter here. */
 export function isUnlocked(): boolean {
-	return getProfile() !== null && getApiKey() !== null;
+	return getProfile() !== null;
 }
 
 // Actions

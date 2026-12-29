@@ -4,7 +4,7 @@
  */
 import type { Diff } from '$lib/stores/history.svelte';
 import { buildPrompt, type DiffPrompt } from '$lib/utils/prompt';
-import type { ResolvedMapping, ApiKeys } from '$lib/utils/sync';
+import type { ResolvedMapping, ApiKeys, ProviderSelections, ModelSelections } from '$lib/utils/sync';
 import { getUnmappedItems, resolveSourcesForItem, curateGeneralFeeds, formatItemsForPrompt, formatWebSearchForPrompt, type FeedItem } from '$lib/utils/feeds';
 import { searchWeb } from '$lib/utils/search';
 import { synthesizeDiff } from '$lib/utils/llm';
@@ -20,8 +20,10 @@ export interface GenerateOptions {
 		topics: string[];
 		depth: GenerationDepth;
 		resolvedMappings?: Record<string, ResolvedMapping>;
-		providerSelections?: { search?: string; curation?: string; synthesis?: string };
-		modelSelections?: { search?: string | null; curation?: string | null; synthesis?: string | null };
+		customFocus?: string;
+		/** A step set to `null` was turned off by the user; a missing step was never configured. */
+		providerSelections?: ProviderSelections;
+		modelSelections?: ModelSelections;
 		apiKeys?: Partial<ApiKeys>;
 	};
 	selectedDepth: GenerationDepth;
@@ -117,6 +119,16 @@ function cleanDiffContent(rawContent: string): string {
 	return content.trim();
 }
 
+/** Run `fn` over all items with at most `limit` in flight. */
+async function runLimited<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+	const queue = [...items];
+	await Promise.all(
+		Array.from({ length: Math.min(limit, queue.length) }, async () => {
+			for (let item = queue.shift(); item !== undefined; item = queue.shift()) await fn(item);
+		})
+	);
+}
+
 /**
  * Generate a new diff based on the user's profile and preferences.
  * This orchestrates the entire generation pipeline.
@@ -144,17 +156,20 @@ export async function generateDiffContent(options: GenerateOptions): Promise<Gen
 		// Clear stale cache and run full pipeline
 		_stageCache = null;
 
+		const curationProvider = profile.providerSelections?.curation;
+		const curationModel = resolveModel(curationProvider, 'curation', profile.modelSelections);
+
 		// Resolve unmapped custom items
 		let currentProfile = profile;
 		const unmapped = getUnmappedItems(profile);
-		if (unmapped.length > 0 && keys.anthropic) {
+		if (unmapped.length > 0) {
 			console.log(`Resolving ${unmapped.length} custom item(s):`, unmapped.map((u) => u.item));
 			const newMappings = { ...profile.resolvedMappings };
-			for (const { item, category } of unmapped) {
-				const mapping = await resolveSourcesForItem(keys, item, category);
-				newMappings[item] = mapping;
-				console.log(`Resolved "${item}":`, mapping);
-			}
+			await runLimited(unmapped, 4, async ({ item, category }) => {
+				const mapping = await resolveSourcesForItem(keys, item, category, curationProvider, curationModel);
+				// Leave failures unmapped so the next diff tries again
+				if (mapping) newMappings[item] = mapping;
+			});
 			onMappingsResolved?.(newMappings);
 			currentProfile = { ...profile, resolvedMappings: newMappings };
 		}
@@ -188,8 +203,6 @@ export async function generateDiffContent(options: GenerateOptions): Promise<Gen
 				const generalItems: FeedItem[] = [...(feeds.hn || []), ...(feeds.lobsters || [])];
 				let curatedGeneral: FeedItem[] = generalItems;
 				if (generalItems.length > 0) {
-					const curationProvider = profile.providerSelections?.curation;
-					const curationModel = resolveModel(curationProvider, 'curation', profile.modelSelections);
 					curatedGeneral = await curateGeneralFeeds(keys, generalItems, currentProfile, curationProvider, curationModel);
 				}
 

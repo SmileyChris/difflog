@@ -194,7 +194,7 @@ describe('resolveSourcesForItem', () => {
     expect(body.messages[0].content).toContain('Zig');
   });
 
-  test('returns empty mapping on API error', async () => {
+  test('returns null on API error', async () => {
     globalThis.fetch = mock(() => Promise.resolve({
       ok: false,
       status: 500,
@@ -202,26 +202,18 @@ describe('resolveSourcesForItem', () => {
 
     const result = await resolveSourcesForItem({ anthropic: 'test-api-key' }, 'Homelab', 'topic');
 
-    expect(result).toEqual({
-      subreddits: [],
-      lobstersTags: [],
-      devtoTags: [],
-    });
+    expect(result).toBeNull();
   });
 
-  test('returns empty mapping on network error', async () => {
+  test('returns null on network error', async () => {
     globalThis.fetch = mock(() => Promise.reject(new Error('Network error'))) as any;
 
     const result = await resolveSourcesForItem({ anthropic: 'test-api-key' }, 'Homelab', 'topic');
 
-    expect(result).toEqual({
-      subreddits: [],
-      lobstersTags: [],
-      devtoTags: [],
-    });
+    expect(result).toBeNull();
   });
 
-  test('returns empty mapping when response is not valid JSON', async () => {
+  test('returns null when response is not valid JSON', async () => {
     globalThis.fetch = mock(() => Promise.resolve({
       ok: true,
       json: () => Promise.resolve({
@@ -232,11 +224,7 @@ describe('resolveSourcesForItem', () => {
 
     const result = await resolveSourcesForItem({ anthropic: 'test-api-key' }, 'Homelab', 'topic');
 
-    expect(result).toEqual({
-      subreddits: [],
-      lobstersTags: [],
-      devtoTags: [],
-    });
+    expect(result).toBeNull();
   });
 
   test('handles partial AI response gracefully', async () => {
