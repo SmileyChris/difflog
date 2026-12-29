@@ -1,6 +1,28 @@
 {
   "versions": [
     {
+      "version": "4.4",
+      "date": "2026-12-29",
+      "summary": "Better sources, OpenAI, and more reliable sync",
+      "description": "Diffs now draw on release announcements, security advisories and the full stretch of Hacker News since you last checked in. OpenAI is available for every step, all providers are on their current models, and syncing between devices is much harder to trip up.",
+      "changes": [
+        { "type": "feature", "text": "OpenAI joins as a provider for search, curation and synthesis", "in": "4.4.0" },
+        { "type": "feature", "text": "Current models from every provider; saved picks move on from retired ones", "in": "4.4.0" },
+        { "type": "feature", "text": "New releases of the tools you follow, and security advisories for the packages you use", "in": "4.4.0" },
+        { "type": "feature", "text": "Hacker News covers the whole time since your last diff, not just today's front page", "in": "4.4.0" },
+        { "type": "feature", "text": "Search results and news outside your time window are left out", "in": "4.4.0" },
+        { "type": "feature", "text": "Choose a depth when generating on mobile", "in": "4.4.0" },
+        { "type": "feature", "text": "Setup and profile cards work with a keyboard and screen reader", "in": "4.4.0" },
+        { "type": "fix", "text": "Works without an Anthropic key, and sticks to the providers you choose", "in": "4.4.0" },
+        { "type": "fix", "text": "Syncing two devices at once, or changing something mid-sync, no longer loses changes", "in": "4.4.0" },
+        { "type": "fix", "text": "An error instead of a made-up diff when no news source can be reached", "in": "4.4.0" },
+        { "type": "fix", "text": "The cost of a diff now includes search and curation", "in": "4.4.0" },
+        { "type": "fix", "text": "Safer sync: new passwords need 12 characters and are only remembered if you ask", "in": "4.4.0" },
+        { "type": "fix", "text": "Fonts and QR codes no longer load from other sites, and the privacy page says exactly what goes where", "in": "4.4.0" },
+        { "type": "fix", "text": "Reddit is no longer a source, as it stopped answering us", "in": "4.4.0" }
+      ]
+    },
+    {
       "version": "4.3",
       "date": "2026-05-15",
       "summary": "Pick a specific model for each pipeline step",
