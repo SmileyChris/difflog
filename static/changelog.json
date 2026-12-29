@@ -10,7 +10,9 @@
         { "type": "feature", "text": "Lemmy joins as a source: programming for everyone, plus Linux, self-hosting and open source where they fit your profile", "in": "4.5.0" },
         { "type": "fix", "text": "New versions of Rust, Ruby and many others no longer show up days late or get missed", "in": "4.5.0" },
         { "type": "fix", "text": "Betas and release candidates are no longer listed as new versions", "in": "4.5.0" },
-        { "type": "fix", "text": "Following C++ alongside something else no longer hides Lobsters stories about them", "in": "4.5.0" }
+        { "type": "fix", "text": "Following C++ alongside something else no longer hides Lobsters stories about them", "in": "4.5.0" },
+        { "type": "fix", "text": "Discussion links on mobile cards are the same size as the score around them", "in": "4.5.1" },
+        { "type": "fix", "text": "Forced dark mode in the browser no longer changes the colours", "in": "4.5.1" }
       ]
     },
     {
