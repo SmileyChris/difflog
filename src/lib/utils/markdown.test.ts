@@ -1,5 +1,5 @@
 import { expect, test, describe } from "bun:test";
-import { renderMarkdown } from "./markdown";
+import { renderMarkdown, extractSummary } from "./markdown";
 
 describe("markdown.ts", () => {
     describe("links", () => {
@@ -128,6 +128,18 @@ describe("markdown.ts", () => {
             const detailsClose = html.indexOf('</details>');
             const h1Idx = html.indexOf('<h1');
             expect(detailsClose).toBeLessThan(h1Idx);
+        });
+    });
+
+    describe("extractSummary", () => {
+        test("returns plain text with entities decoded", () => {
+            const html = renderMarkdown('A "jailbreak" of **R&D** <tools>\n\n## Section\n\nContent');
+            expect(extractSummary(html)).toBe('A "jailbreak" of R&D <tools>');
+        });
+
+        test("does not double-decode literal entities", () => {
+            const html = renderMarkdown('Escape it as &lt; first\n\n## Section\n\nContent');
+            expect(extractSummary(html)).toBe('Escape it as &lt; first');
         });
     });
 });

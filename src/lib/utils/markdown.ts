@@ -10,10 +10,10 @@ function escapeHtml(text: string): string {
 
 function unescapeHtml(text: string): string {
   return text
-    .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"');
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&'); // last, so literal "&amp;lt;" isn't decoded twice
 }
 
 function isSafeUrl(url: string): boolean {
@@ -325,11 +325,11 @@ export interface Paragraph {
   sectionTitle: string;
 }
 
-/** Extract the executive summary paragraph (marked with md-summary class). */
+/** Extract the executive summary paragraph (marked with md-summary class) as plain text. */
 export function extractSummary(html: string): string | null {
   const match = html.match(/<p class="md-p md-summary"[^>]*>([\s\S]*?)<\/p>/);
   if (!match) return null;
-  return match[1].replace(/<[^>]+>/g, '').trim() || null;
+  return unescapeHtml(match[1].replace(/<[^>]+>/g, '')).trim() || null;
 }
 
 /** Extract individual [data-p] paragraphs from rendered markdown HTML. */

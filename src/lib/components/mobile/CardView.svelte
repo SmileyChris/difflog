@@ -338,10 +338,45 @@
 		});
 	}
 
+	// Tighten the title card and shrink its summary (never the title) until it fits.
+	// If it still overflows at the minimum size, the card scrolls.
+	const TITLE_SUMMARY_FONTS_REM = [1.05, 1, 0.95, 0.9, 0.85];
+
+	function fitTitleCard() {
+		const card = cardsContainerEl?.querySelector('.focus-title-card') as HTMLElement | null;
+		if (!card) return;
+		const summaryEl = card.querySelector('.focus-title-card-summary') as HTMLElement | null;
+		card.classList.remove('focus-title-card-compact');
+		if (summaryEl) summaryEl.style.fontSize = '';
+
+		const overflows = () => card.scrollHeight > card.clientHeight;
+		if (!overflows()) return;
+		card.classList.add('focus-title-card-compact');
+		if (!summaryEl) return;
+		for (const size of TITLE_SUMMARY_FONTS_REM) {
+			summaryEl.style.fontSize = `${size}rem`;
+			if (!overflows()) return;
+		}
+	}
+
+	function fitCards() {
+		fitCardFonts();
+		fitTitleCard();
+	}
+
 	$effect(() => {
-		flatCards; // re-run when content changes
+		// re-run when content changes
+		flatCards;
+		summary;
+		diff.title;
 		if (!cardsContainerEl) return;
-		tick().then(fitCardFonts);
+		tick().then(fitCards);
+	});
+
+	// Webfonts swap in after first paint and change text height, so measure again
+	onMount(() => {
+		document.fonts?.addEventListener('loadingdone', fitCards);
+		return () => document.fonts?.removeEventListener('loadingdone', fitCards);
 	});
 
 	// Auto-focus the visible card's first link (or the card itself) so keyboard works immediately
@@ -509,7 +544,7 @@
 		e.preventDefault();
 		if (prevDiff) slideTo(prevDiff, 'right');
 	}
-}} onresize={fitCardFonts} />
+}} onresize={fitCards} />
 
 <div
 	class="focus-slide-wrapper"

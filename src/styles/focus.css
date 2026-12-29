@@ -362,9 +362,35 @@
 
 /* Title card */
 .focus-title-card {
-  justify-content: center;
+  /* safe: overflow falls off the bottom (scrollable), never clipping the title */
+  justify-content: safe center;
   align-items: center;
   text-align: center;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.focus-title-card-content {
+  flex-shrink: 0;
+}
+
+/* Applied by CardView when the title card is too tall for the viewport */
+.focus-title-card-compact .focus-title-card-content {
+  gap: 0.6rem;
+}
+
+.focus-title-card-compact .focus-title-card-summary {
+  max-width: 22rem;
+  line-height: 1.5;
+}
+
+.focus-title-card-compact .focus-title-card-generated {
+  margin-top: 0;
+  padding-block: 0.35rem;
+}
+
+.focus-title-card-compact .focus-title-card-swipe {
+  margin-top: 0;
 }
 
 .focus-title-card-content {
