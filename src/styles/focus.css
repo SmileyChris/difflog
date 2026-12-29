@@ -287,8 +287,8 @@
   pointer-events: auto !important;
 }
 
-/* Keep the first link (headline) at the base size when card text is shrunk */
-.focus-card-content .md-link:first-child {
+/* Keep the headline at the base size when card text is shrunk, but not links in its score or the text */
+.focus-card-content [data-p] > .md-bold:first-child > .md-link:first-child {
   font-size: 1.35rem;
   line-height: 1.4;
 }
