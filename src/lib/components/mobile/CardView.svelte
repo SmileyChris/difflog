@@ -305,37 +305,42 @@
 	const MIN_FONT_REM = 0.85;
 
 	function fitCardFonts() {
-		if (!cardsContainerEl) return;
-		const cards = cardsContainerEl.querySelectorAll('.focus-content-card');
-		cards.forEach((card) => {
-			const content = card.querySelector('.focus-card-content') as HTMLElement;
+		cardsContainerEl?.querySelectorAll<HTMLElement>('.focus-content-card').forEach((card) => {
+			const content = card.querySelector<HTMLElement>('.focus-card-content');
 			if (!content) return;
-			// Reset to measure natural height
+			card.classList.remove('focus-card-long');
 			content.style.fontSize = '';
 			content.style.lineHeight = '';
 
-			const cardEl = card as HTMLElement;
-			const style = getComputedStyle(cardEl);
-			const padY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-			const catRow = card.querySelector('.focus-card-category-row') as HTMLElement;
-			const catH = catRow ? catRow.offsetHeight + parseFloat(getComputedStyle(catRow).marginBottom || '0') : 0;
+			const style = getComputedStyle(card);
+			const row = card.querySelector<HTMLElement>('.focus-card-category-row');
+			const rowHeight = row ? row.offsetHeight + parseFloat(getComputedStyle(row).marginBottom || '0') : 0;
+			const available = card.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - rowHeight;
+			if (available <= 0) return;
 
-			const available = cardEl.clientHeight - padY - catH;
-			const natural = content.scrollHeight;
-
-			if (natural > available && available > 0) {
-				const ratio = available / natural;
-				const scaled = BASE_FONT_REM * ratio;
-				const clamped = Math.max(MIN_FONT_REM, scaled);
-				content.style.fontSize = `${clamped}rem`;
-				// Tighten line-height proportionally when shrinking a lot
-				if (clamped < 1.05) {
-					content.style.lineHeight = '1.55';
-				} else if (clamped < 1.2) {
-					content.style.lineHeight = '1.65';
+			for (let size = BASE_FONT_REM; content.scrollHeight > available; ) {
+				if (size <= MIN_FONT_REM) {
+					// Too long even at the smallest size, so its text scrolls
+					card.classList.add('focus-card-long');
+					break;
 				}
+				size = Math.max(MIN_FONT_REM, size - 0.05);
+				content.style.fontSize = `${size}rem`;
+				content.style.lineHeight = size < 1.05 ? '1.55' : size < 1.2 ? '1.65' : '';
 			}
 		});
+	}
+
+	/** Scroll the text of a long card. False when there is nothing left to scroll that way. */
+	function scrollLongCard(dir: 1 | -1): boolean {
+		const content = cardsContainerEl?.querySelector(
+			`[data-card-index="${visibleCard}"].focus-card-long .focus-card-content`
+		);
+		if (!content) return false;
+		const left = dir > 0 ? content.scrollHeight - content.clientHeight - content.scrollTop : content.scrollTop;
+		if (left <= 1) return false;
+		content.scrollBy({ top: dir * content.clientHeight * 0.8, behavior: 'smooth' });
+		return true;
 	}
 
 	// Tighten the title card and shrink its summary (never the title) until it fits.
@@ -524,6 +529,7 @@
 		e.preventDefault();
 		if (scrollLocked) return;
 		const dir = (e.key === 'ArrowDown' || e.key === 'PageDown') ? 1 : -1;
+		if (scrollLongCard(dir)) return;
 		const target = visibleCard + dir;
 		const card = cardsContainerEl?.querySelector(`[data-card-index="${target}"]`) as HTMLElement | null;
 		if (!card) return;

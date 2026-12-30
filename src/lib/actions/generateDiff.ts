@@ -8,6 +8,7 @@ import type { ResolvedMapping, ApiKeys, ProviderSelections, ModelSelections } fr
 import { getUnmappedItems, resolveSourcesForItem, curateGeneralFeeds, formatItemsForPrompt, formatWebSearchForPrompt, type FeedItem, type Feeds } from '$lib/utils/feeds';
 import { searchWeb } from '$lib/utils/search';
 import { synthesizeDiff } from '$lib/utils/llm';
+import { normalizeStories } from '$lib/utils/stories';
 import { resolveModel } from '$lib/utils/providers';
 import { DEPTH_TOKEN_LIMITS, type GenerationDepth } from '$lib/utils/constants';
 
@@ -123,7 +124,7 @@ function cleanDiffContent(rawContent: string): string {
 		.replace(/&hellip;/g, '…')
 		.replace(/&amp;/g, '&');
 
-	return content.trim();
+	return normalizeStories(content.trim());
 }
 
 /** Run `fn` over all items with at most `limit` in flight. */

@@ -42,6 +42,9 @@ export function buildPrompt(profile: Profile, feedContext?: string, lastDiffDate
 FORMAT:
 - Begin with a single # heading: a short, creative plain-text title (3-8 words, no links or bold) that captures the overall theme of this diff — not just the first section
 - Immediately after the # title, write ONE short paragraph (1-2 sentences) that gives an executive summary of the day's highlights — no links, no bold, just a plain-text snapshot of what matters most
+- Under each ## heading, write every story as ONE "- " bullet on ONE line: the linked headline, its score, then the description. No nested bullets, numbered lists, ### headings, or line breaks inside a story
+- Never put two stories in one bullet, or spread one story over several
+- Each story is read on a single phone screen: keep it to 1-3 sentences and under 70 words (120 words when the depth asks for comprehensive analysis)
 - Use plain Unicode characters (·, —, →, etc.), NEVER HTML entities (&middot; &mdash; &rarr; etc.)
 - Use real URLs from the feed data or web search — never placeholder or hallucinated links
 - IMPORTANT: Make the headline itself a link. The bold text should BE the link:
@@ -65,7 +68,7 @@ SECTION GUIDANCE:
   - Hype Check (overhyped claims vs reality)
   - Try This Week (practical tools/techniques worth exploring)
   - Community Drama (notable controversies or debates)
-  - Deep Dive (detailed analysis of one significant development)
+  - Deep Dive (one significant development, as several bullets that each cover a different angle)
 - Use emoji prefixes on section headings, e.g.: ## \uD83D\uDEA8 Critical Alerts`;
 
   const webSection = webContext

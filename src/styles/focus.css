@@ -265,6 +265,26 @@
   padding-left: 1rem;
 }
 
+/* Set by CardView when a story is too long even at the smallest text size: it scrolls, and only
+   then moves on to the next card. The fade shows there is more. */
+.focus-card-long {
+  padding-top: 2.75rem; /* clear of the TLDR tab */
+}
+
+.focus-card-long .focus-card-category-row {
+  flex-shrink: 0;
+}
+
+.focus-card-long .focus-card-content {
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding-bottom: 2rem;
+  box-sizing: border-box;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 2rem), transparent);
+}
+
 /* Hide stray bullets from list items rendered as standalone cards */
 .focus-card-content .md-list-item {
   list-style: none;
