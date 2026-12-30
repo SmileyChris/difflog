@@ -1,8 +1,8 @@
 {
   "name": "difflog",
   "private": true,
-  "version": "4.5.2",
-  "cliVersion": "1.5.0",
+  "version": "4.6.0",
+  "cliVersion": "1.5.1",
   "type": "module",
   "scripts": {
     "dev": "bun run dev:migrate && vite dev",

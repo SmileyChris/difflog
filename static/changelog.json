@@ -1,6 +1,16 @@
 {
   "versions": [
     {
+      "version": "4.6",
+      "date": "2026-12-30",
+      "summary": "Reminders for your next diff",
+      "description": "Install diff·log as an app and it can remind you when it's time for the next diff. Reminders are off until you turn them on.",
+      "changes": [
+        { "type": "feature", "text": "Reminders in the installed app: the next day, the day after, and a last chance before the week is up", "in": "4.6.0" },
+        { "type": "feature", "text": "Reminders only arrive between 8am and 9pm your time, and a switch on your profile page turns them on or off", "in": "4.6.0" }
+      ]
+    },
+    {
       "version": "4.5",
       "date": "2026-12-29",
       "summary": "Install it as an app, and news from Lemmy",
