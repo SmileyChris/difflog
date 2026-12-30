@@ -4,6 +4,7 @@
  */
 import type { ProfileRow } from './types';
 import { json, type EncryptedItem } from './http';
+import { nextReminder } from '$lib/utils/reminders';
 
 export type ContentTable = 'diffs' | 'stars' | 'tldrs';
 
@@ -39,4 +40,32 @@ export function conflictResponse(profile: ProfileRow, base: BaseHashes | undefin
 		}
 	}
 	return null;
+}
+
+/** How many of these diffs the profile doesn't have yet */
+export async function countNewDiffs(db: D1Database, profileId: string, diffs: EncryptedItem[]): Promise<number> {
+	if (diffs.length === 0) return 0;
+	const row = await db
+		.prepare('SELECT COUNT(*) AS known FROM diffs WHERE profile_id = ? AND id IN (SELECT value FROM json_each(?))')
+		.bind(profileId, JSON.stringify(diffs.map((d) => d.id)))
+		.first<{ known: number }>();
+	return new Set(diffs.map((d) => d.id)).size - (row?.known ?? 0);
+}
+
+/**
+ * A diff made on one device restarts the reminders on the profile's others.
+ * Its real date is encrypted, so count from when it was synced.
+ */
+export async function restartReminders(db: D1Database, profileId: string, now = Date.now()): Promise<void> {
+	const { results } = await db
+		.prepare('SELECT endpoint, utc_offset FROM reminders WHERE profile_id = ?')
+		.bind(profileId)
+		.all<{ endpoint: string; utc_offset: number }>();
+	if (results.length === 0) return;
+	await db.batch(results.map(({ endpoint, utc_offset }) => {
+		const next = nextReminder(now, utc_offset, now);
+		return db
+			.prepare('UPDATE reminders SET last_diff_at = ?, kind = ?, due_at = ? WHERE endpoint = ?')
+			.bind(now, next?.kind ?? null, next?.at ?? null, endpoint);
+	}));
 }

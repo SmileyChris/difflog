@@ -59,6 +59,21 @@ A source that fails is returned as an empty list, so one outage doesn't stop a d
 
 The client has the curation provider pick the relevant `hn`, `lobsters` and `lemmy` items. The other sources already match the profile.
 
+## `POST /api/reminders`, `DELETE /api/reminders`
+
+Turn [reminders](reminders.md) on or off for one device. `DELETE` needs only the `endpoint`.
+
+```json
+{
+  "endpoint": "https://fcm.googleapis.com/fcm/send/...",
+  "p256dh": "...",
+  "auth": "...",
+  "profile_id": "uuid, or null when not synced",
+  "last_diff_at": 1767000000000,
+  "utc_offset": 780
+}
+```
+
 ## `GET /api/fetch-article?url=...`
 
 Server-side article text extraction used as the second-tier fallback for TLDR summaries (first tier is Jina Reader from the browser). **No auth required.**

@@ -12,3 +12,5 @@ export { default as PageHeader } from './PageHeader.svelte';
 export { default as ShareDropdown } from './ShareDropdown.svelte';
 export { default as SiteFooter } from './SiteFooter.svelte';
 export { default as SyncDropdown } from './SyncDropdown.svelte';
+export { default as ReminderOffer } from './ReminderOffer.svelte';
+export { default as ReminderSetting } from './ReminderSetting.svelte';

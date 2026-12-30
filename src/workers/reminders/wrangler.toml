@@ -1,0 +1,18 @@
+# Sends the reminders. Pages can't run on a schedule, so this is a Worker of its own.
+# It needs one secret: bunx wrangler secret put VAPID_PRIVATE_KEY --config src/workers/reminders/wrangler.toml
+name = "difflog-reminders"
+main = "index.ts"
+compatibility_date = "2026-06-01"
+workers_dev = false
+preview_urls = false
+
+[triggers]
+crons = ["*/15 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "difflog-db"
+database_id = "e2a8a909-e155-42af-aa75-4bc911278554"
+
+[observability]
+enabled = true

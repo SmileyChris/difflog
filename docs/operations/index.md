@@ -31,7 +31,20 @@ bun run db:migrate
 
 For local development, migrations are applied automatically when running `bun run dev` (via `bun run dev:migrate && vite dev`).
 
-Deploys from `main` run migrations first, then upload the site.
+Deploys from `main` run migrations first, then upload the site and the reminders Worker.
+
+### Reminders Worker
+
+Cloudflare Pages can't run on a schedule, so `src/workers/reminders/` is a Worker of its own. Every 15 minutes it sends the reminders that are due. See [how reminders work](../architecture/reminders.md).
+
+It signs its messages with a private key, stored as a secret. The public half is `VAPID_PUBLIC_KEY` in `src/lib/utils/reminders.ts`. For local use, put the private one in `src/workers/reminders/.dev.vars`, which git ignores.
+
+```bash
+bunx wrangler secret put VAPID_PRIVATE_KEY --config src/workers/reminders/wrangler.toml
+bunx wrangler tail difflog-reminders   # Watch it run
+```
+
+Keep a copy of the private key. With a new pair, everyone has to turn reminders off and on again.
 
 ### Security Headers
 

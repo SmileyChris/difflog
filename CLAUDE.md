@@ -31,6 +31,8 @@ bun run docs         # Serve documentation (Zensical/MkDocs)
 - `/stars` — Bookmarked paragraphs
 - `/api/*` — Server endpoints for D1 database
 
+`src/workers/reminders/` is a separate scheduled Worker that sends the installed app's reminders.
+
 ### Store Architecture (in `src/lib/stores/`)
 
 Domain-driven store modules using Svelte 5 `$state()` runes:
@@ -41,6 +43,7 @@ Domain-driven store modules using Svelte 5 `$state()` runes:
 - `stars.svelte.ts` — Bookmarks management
 - `tldrs.svelte.ts` — TLDR article summaries (synced like diffs and stars)
 - `sync.svelte.ts` — Cloud sync state and operations
+- `reminders.svelte.ts` — Push reminders in the installed app
 - `ui.svelte.ts` — Transient UI state (dropdowns, modals)
 - `operations.svelte.ts` — Cross-domain composite operations
 
@@ -58,7 +61,7 @@ updateProfile({ name: 'New Name' });
 
 ### Client-Side State
 
-localStorage keys: `difflog-profiles`, `difflog-histories`, `difflog-bookmarks`, `difflog-tldrs`, `difflog-active-profile`, `difflog-pending-sync`.
+localStorage keys: `difflog-profiles`, `difflog-histories`, `difflog-bookmarks`, `difflog-tldrs`, `difflog-active-profile`, `difflog-pending-sync`, `difflog-reminders`.
 
 ### API Flow
 1. User clicks Generate → resolves custom sources (curation provider), fetches `/api/feeds` + web search in parallel
@@ -95,6 +98,7 @@ Local-first with optional password-protected cloud sync via Cloudflare D1. All d
 - `src/lib/utils/sync-core.ts` — Merging, encrypting and tracking changes, shared by the web app and the CLI
 - `src/lib/utils/sync.ts` — Sync API calls, shared by the web app and the CLI
 - `src/lib/utils/crypto.ts` — Client-side encryption (AES-GCM, PBKDF2)
+- `src/lib/utils/reminders.ts` — When reminders are due, shared by the app, the API and the worker
 - `src/lib/utils/markdown.ts` — Markdown-to-HTML renderer with `data-p` indices for bookmarking
 - `src/lib/utils/tldr.ts` — Article fetching (via Jina Reader) and LLM summarization for TLDR feature
 - `svelte.config.js` — SvelteKit configuration (Cloudflare adapter, content security policy)

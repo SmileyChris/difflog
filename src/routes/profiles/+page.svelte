@@ -13,7 +13,7 @@
 		deleteProfileWithSync,
 		hasRememberedPasswordFor
 	} from '$lib/stores/sync.svelte';
-	import { Card, IconButton, SyncDropdown, SiteFooter, PageHeader } from '$lib/components';
+	import { Card, IconButton, SyncDropdown, SiteFooter, PageHeader, ReminderSetting } from '$lib/components';
 	import { isMobile } from '$lib/stores/mobile.svelte';
 	import MobileHeader from '$lib/components/mobile/MobileHeader.svelte';
 	import MobileView from './MobileView.svelte';
@@ -217,6 +217,7 @@
 		</Card>
 	</div>
 
+	<div class="profiles-reminders"><ReminderSetting /></div>
 </main>
 
 <SiteFooter />
@@ -457,6 +458,10 @@
 	}
 
 	/* Action Cards Row */
+	.profiles-reminders {
+		margin-top: 2rem;
+	}
+
 	.profiles-actions {
 		display: grid;
 		grid-template-columns: repeat(2, 1fr);

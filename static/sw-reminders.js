@@ -1,46 +1,35 @@
-// Service worker for difflog reminders
-// Handles notification display and click-to-open
+// Service worker that shows reminders. Registered when someone turns them on.
+// Older versions of the app registered this same file, so keep its name.
 
-// Take over immediately when updated
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(clients.claim()));
 
-self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
-
+self.addEventListener('push', (event) => {
+  let message = {};
+  try {
+    message = event.data?.json() ?? {};
+  } catch {
+    // Show the default text: browsers expect a notification for every push
+  }
   event.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
-      // Focus existing window if found
-      for (const client of windowClients) {
-        if (client.url.includes(self.location.origin) && 'focus' in client) {
-          return client.focus();
-        }
-      }
-      // Open new window if none found
-      if (clients.openWindow) {
-        return clients.openWindow('/');
-      }
+    self.registration.showNotification(message.title || 'Time for your next diff', {
+      body: message.body || "See what's changed since your last one.",
+      icon: '/icons/icon-192.png',
+      badge: '/icons/badge-96.png',
+      tag: 'difflog-reminder', // Replaces the previous one if it's still there
+      renotify: true
     })
   );
 });
 
-self.addEventListener('message', (event) => {
-  if (event.data?.type === 'SHOW_REMINDER') {
-    const delay = event.data.delay || 0;
-    const showNotif = () => {
-      self.registration.showNotification('diff·log', {
-        body: event.data.body || "Time to check what's new in your dev ecosystem!",
-        icon: '/favicon.svg',
-        badge: '/favicon.svg',
-        tag: 'difflog-reminder',
-        requireInteraction: false
-      });
-    };
-
-    if (delay > 0) {
-      setTimeout(showNotif, delay);
-    } else {
-      showNotif();
-    }
-  }
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    clients.matchAll({ type: 'window' }).then(async (windows) => {
+      const open = windows[0];
+      if (!open) return clients.openWindow('/generate');
+      await open.focus();
+      return open.navigate('/generate');
+    })
+  );
 });

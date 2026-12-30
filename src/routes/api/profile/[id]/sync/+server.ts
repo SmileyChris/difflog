@@ -8,7 +8,7 @@ import type { RequestHandler } from './$types';
 import type { SyncRequest } from '../../../types';
 import { STORAGE_LIMITS } from '../../../types';
 import { getProfileOrError, verifyAndUpgrade } from '../../../auth';
-import { conflictResponse, upsertItem } from '../../../content-store';
+import { conflictResponse, countNewDiffs, restartReminders, upsertItem } from '../../../content-store';
 import {
 	LIMITS,
 	checkIds,
@@ -63,6 +63,7 @@ export const POST: RequestHandler = async ({ request, params, platform }) => {
 			}
 		}
 
+		const newDiffs = await countNewDiffs(DB, profileId, diffs);
 		const upserts = [
 			...diffs.map((item) => ({ table: 'diffs' as const, item })),
 			...stars.map((item) => ({ table: 'stars' as const, item })),
@@ -195,6 +196,11 @@ export const POST: RequestHandler = async ({ request, params, platform }) => {
 		await DB.prepare(`UPDATE profiles SET ${updateClauses.join(', ')} WHERE id = ?`)
 			.bind(...updateValues)
 			.run();
+
+		if (newDiffs > 0) {
+			// Not worth failing a sync over
+			await restartReminders(DB, profileId).catch((error) => console.error('Restarting reminders failed:', error));
+		}
 
 		// Drop cached copies of every diff that changed. That includes ones that were just
 		// made private, which can't be told apart here from ones that never were public.

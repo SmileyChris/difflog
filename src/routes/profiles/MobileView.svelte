@@ -21,6 +21,7 @@
 	import { DEPTHS, parseDepth } from '$lib/utils/constants';
 	import { goto } from '$app/navigation';
 	import StreakCalendar from '../StreakCalendar.svelte';
+	import ReminderSetting from '$lib/components/ReminderSetting.svelte';
 	import PasswordUpdateModal from './modals/PasswordUpdateModal.svelte';
 
 	let showPasswordUpdate = $state(false);
@@ -263,6 +264,8 @@
 				{/if}
 			</section>
 		{/if}
+
+		<ReminderSetting />
 
 		<footer class="account-stats">
 			<a href="/archive" class="account-stat-line"><span class="account-stat-icon">&#9670;</span> <span class="account-stat-text">{diffsText}</span></a>

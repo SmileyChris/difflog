@@ -7,6 +7,7 @@ import * as content from '../routes/api/profile/[id]/content/+server';
 import * as status from '../routes/api/profile/[id]/status/+server';
 import * as password from '../routes/api/profile/[id]/password/+server';
 import * as share from '../routes/api/share/[id]/+server';
+import * as reminders from '../routes/api/reminders/+server';
 import * as publicDiff from '../routes/api/diff/[id]/public/+server';
 
 const ROUTES: [RegExp, Record<string, any>][] = [
@@ -18,6 +19,7 @@ const ROUTES: [RegExp, Record<string, any>][] = [
 	[/^\/api\/profile\/([^/]+)$/, profile],
 	[/^\/api\/share\/([^/]+)$/, share],
 	[/^\/api\/diff\/([^/]+)\/public$/, publicDiff],
+	[/^\/api\/reminders$/, reminders],
 ];
 
 export interface LoggedRequest { method: string; path: string; search: string; body: any; status: number }

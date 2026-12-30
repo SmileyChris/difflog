@@ -17,6 +17,7 @@ nav = [
   { "Architecture" = [
     { "Overview" = "architecture/overview.md" },
     { "Sync System" = "architecture/sync.md" },
+    { "Reminders" = "architecture/reminders.md" },
     { "Encryption" = "architecture/encryption.md" },
     { "CLI Login" = "architecture/cli-login.md" },
     { "CLI Key Storage" = "architecture/cli-keys.md" },

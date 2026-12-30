@@ -41,6 +41,12 @@
 	</section>
 
 	<section>
+		<h3>Optional Reminders</h3>
+		<p>If you install the app and turn on reminders, we store the push address your browser gives us for that device, when your last diff was made, your time zone's offset, and when the next reminder is due. If your profile is synced we also store which profile it is, so that a diff made on another device counts too. We don't store your interests or diffs with it.</p>
+		<p>Reminders travel, encrypted, through your browser maker's push service (Google, Apple, Mozilla or Microsoft). Turning them off deletes all of this. We also delete it if you uninstall the app, once a reminder can't be delivered, and after 180 days without opening it.</p>
+	</section>
+
+	<section>
 		<h3>Minimal Analytics</h3>
 		<p>diff·log uses Cloudflare Web Analytics, a privacy-first analytics service. It collects only aggregate page view metrics — no cookies, no personal identifiers, no cross-site tracking. We use this to understand basic usage patterns (which pages are visited) without collecting any information about individual users.</p>
 		<p>We don't use tracking pixels or other third-party scripts. There are no cookies except what's strictly necessary for the application to function.</p>
