@@ -12,7 +12,9 @@
         { "type": "fix", "text": "Betas and release candidates are no longer listed as new versions", "in": "4.5.0" },
         { "type": "fix", "text": "Following C++ alongside something else no longer hides Lobsters stories about them", "in": "4.5.0" },
         { "type": "fix", "text": "Discussion links on mobile cards are the same size as the score around them", "in": "4.5.1" },
-        { "type": "fix", "text": "Forced dark mode in the browser no longer changes the colours", "in": "4.5.1" }
+        { "type": "fix", "text": "Forced dark mode in the browser no longer changes the colours", "in": "4.5.1" },
+        { "type": "fix", "text": "Stories in new diffs no longer run together or get split across cards", "in": "4.5.2" },
+        { "type": "fix", "text": "Long stories on mobile cards scroll instead of being cut off at the top and bottom", "in": "4.5.2" }
       ]
     },
     {
